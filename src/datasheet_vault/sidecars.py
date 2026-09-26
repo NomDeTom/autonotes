@@ -467,7 +467,8 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
     # answer wins, so filing (pypdf) and sidecars agree
     kind, kind_why = doc_type(pdf, page1 or "", card)
     if kind == "datasheet" and kind_why == "default":
-        kind, kind_why = doc_type(pdf, raw_pages.get(1, ""), card)
+        kind, kind_why = doc_type(pdf, doctypes.first_text_page(raw_pages.get(i, "") for i in (1, 2, 3)),
+                                  card)
     prof = doctypes.profile(kind)
     prev = previous(pdf)
     prev_doc = prev.get("document", {})
@@ -728,7 +729,8 @@ def main():
                                 (cache_coverage(cache), cache_coverage(ocr_cache)), extras)
         use_ocr = used["ocr"] > 0 and used["docling"] + used["pypdf"] == 0
         data = build_data(pdf, digest, len(raw), ocr_cache if use_ocr else cache, raw, today,
-                          exports, overrides, curated, ocr=use_ocr, page1=page_text(text, 1))
+                          exports, overrides, curated, ocr=use_ocr,
+                          page1=doctypes.first_text_page(page_text(text, i) for i in (1, 2, 3)))
         data["extraction"]["text_disagreement_pages"] = used["disagree"]
         if used["disagree"]:
             data["flags"] = sorted(set(data["flags"]) | {"text_readers_disagree"})

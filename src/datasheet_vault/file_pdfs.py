@@ -48,8 +48,10 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -72,9 +74,11 @@ def sha256(path: Path) -> str:
 
 
 def page1_text(path: Path) -> str:
+    """Page 1's text, or the first page with text after a cover sheet or blank leaf."""
     try:
         from pypdf import PdfReader
-        return (PdfReader(str(path)).pages[0].extract_text() or "")[:2000]
+        pages = PdfReader(str(path)).pages
+        return doctypes.first_text_page((pages[i].extract_text() or "") for i in range(min(3, len(pages))))
     except Exception:
         return ""
 
@@ -283,14 +287,39 @@ def cmd_plan(args):
               f"{(r['folder'] + '/' if r['folder'] else '')}{r['name']}   [{r['reason']}]")
 
 
+def _ensure_docling(vault, src, paper_source) -> str:
+    """Convert a paper with Docling before naming it (a few pages; cached by content, so the
+    extraction step reuses it). -> why Docling was not used, or "" if it was."""
+    from datasheet_vault import readers
+    if paper_source._docling_cache(src):
+        return ""
+    if not readers.usable("docling", config.vault(root_of(vault))):
+        return "Docling not available or disabled"
+    env = dict(os.environ)
+    env.setdefault("HF_HUB_OFFLINE", "1")
+    env.setdefault("TMPDIR", "/var/tmp")
+    env.setdefault("PYTHONWARNINGS", "ignore")
+    r = subprocess.run([sys.executable, "-m", "datasheet_vault.docling_extract", str(src)], env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return "" if r.returncode == 0 else f"Docling failed (exit {r.returncode})"
+
+
 def _plan_paper(vault, src, row, why, planned_names):
     """A paper goes to Papers/attachments/<slug>.pdf, the slug proposed from page 1."""
     from datasheet_vault.extractor import paper_source
+    docling = _ensure_docling(vault, src, paper_source)
     try:
-        md = paper_source.metadata(paper_source.read(src))
+        paper = paper_source.read(src)
+        md = paper_source.metadata(paper)
         slug, slug_why = paper_source.slug(md)
     except Exception as e:                                  # noqa: BLE001 — unreadable: a person names it
-        slug, slug_why = None, f"could not read it ({e.__class__.__name__})"
+        paper, slug, slug_why = None, None, f"could not read it ({e.__class__.__name__})"
+    if slug and not (paper and paper.backend == "docling"):
+        # without Docling the title and author lines are guesses: propose, don't file
+        row.update(action="?", folder="?", name=f"{slug}.pdf",
+                   reason=f"paper ({why}); slug {slug} read without Docling ({docling}) — "
+                          "check it, then set folder to empty")
+        return row
     taken = slug and ((vault / "Papers" / f"{slug}.md").exists() or (slug.lower() in planned_names))
     if not slug or taken:
         row.update(action="?", folder="?", name=f"{slug or 'SLUG'}.pdf",

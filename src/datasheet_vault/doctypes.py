@@ -30,7 +30,7 @@ _BY_NAME = (
     ("app_note", re.compile(r"(?i)^AN[_ -]?\d|application.?note|^an\d|app.?note|^dn\d|^slva|^swra|^TB\d")),
 )
 _DOI = re.compile(r"(?i)\b(doi:?\s*|https?://(dx\.)?doi\.org/)?10\.\d{4,9}/\S+|\barXiv:\s*\d{4}\.\d{4,5}")
-_ABSTRACT = re.compile(r"(?im)^\s*abstract\b|\babstract\s*[—–-]")
+_ABSTRACT = re.compile(r"(?i)\babstract\b")
 _AFFILIATION = re.compile(r"(?i)[\w.+-]+@[\w-]+\.[\w.]+|\buniv(ersity|ersit[àäé]|\.)|\binstitut(e|o)?\b|"
                           r"\bdepartment of\b|\bschool of\b|\bfaculty of\b|\bacademy of\b|"
                           r"\bindex terms\b|^\s*keywords\s*[:—–-]", re.M)
@@ -43,6 +43,19 @@ _BY_PAGE1 = (
     ("reference_manual", re.compile(r"(?i)^\s*(technical\s+)?reference\s+manual\b")),
 )
 TITLE_LINES = 12
+MIN_TEXT = 200          # a page with less text than this is a cover sheet or blank leaf
+
+
+def first_text_page(pages, limit=3) -> str:
+    """Page 1, joined with the pages after it up to the first with real text (at most `limit`):
+    a blank leaf or publisher's cover sheet says little, but what a cover says ("Application
+    Note: …") still counts."""
+    out = []
+    for p in list(pages)[:limit]:
+        out.append(p or "")
+        if len((p or "").strip()) >= MIN_TEXT:
+            break
+    return "\n".join(out)
 
 
 def by_name(stem: str):

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from datasheet_vault import config
+from datasheet_vault.doctypes import MIN_TEXT, first_text_page
 
 PAGE_MARKER = "=== PAGE %d ==="     # trm.py's convention, so `trm.py find` works on a paper cache
 
@@ -105,11 +106,13 @@ def _from_docling(pdf: Path, cache: Path, n_pages: int):
     # of names; the title is the heading just before it. (The first heading is not always the
     # title: "REV I EW", a journal name.) Falls back to the longest page-1 heading.
     authors, page1 = None, []
+    # the title page: page 1, unless that is a publisher's cover sheet or a blank leaf
+    front_no = next((n for n in sorted(pages)[:3] if len(pages[n].strip()) >= MIN_TEXT), 1)
     first = sorted(cache.glob("p0001-*[0-9].json"))
     if first:
         doc = json.loads(first[0].read_text(encoding="utf-8"))
         page1 = [(t.get("label"), " ".join((t.get("text") or "").split())) for t in doc.get("texts", [])
-                 if (t.get("prov") or [{}])[0].get("page_no") == 1]
+                 if (t.get("prov") or [{}])[0].get("page_no") == front_no]
     last_header = None
     for label, txt in page1:
         if label in ("section_header", "title"):
@@ -125,19 +128,45 @@ def _from_docling(pdf: Path, cache: Path, n_pages: int):
     return Paper(pdf, body, "docling", title=title, authors=authors, headings=headings, front=front)
 
 
+_HEADER_LINE = re.compile(r"(?i)journal|proceedings|conference|https?://|www\.|issn|©|\bvol\.|"
+                          r"\bno\.|homepage|received|accepted|published|^\s*\d+\s*$")
+
+
+def _title_block(front: str):
+    """(title, authors) from a title page's plain text: the author line is the first line that
+    reads as names; the title is the lines just above it that are not a journal header."""
+    lines = [" ".join(ln.split()) for ln in front.splitlines() if ln.strip()][:30]
+    for i, ln in enumerate(lines):
+        if _HEADER_LINE.search(ln) or ":" in ln or re.match(r"\d", ln):
+            continue                      # "2019 International Conference on …", "Title: subtitle"
+        names = _author_line(ln)
+        if names:
+            above = []
+            for prev in reversed(lines[max(0, i - 3):i]):
+                if _HEADER_LINE.search(prev) or len(prev.split()) < 2:
+                    break
+                above.insert(0, prev)
+            return (" ".join(above) or None), names
+    return None, None
+
+
 def _from_pdfium(pdf: Path):
     import pypdfium2 as pdfium
     doc = pdfium.PdfDocument(str(pdf))
-    pages = []
+    pages, full = [], []
     for page in doc:
         w, h = page.get_size()
         tp = page.get_textpage()
         left = tp.get_text_bounded(left=0, bottom=0, right=w / 2, top=h)
         right = tp.get_text_bounded(left=w / 2, bottom=0, right=w, top=h)
-        t = (left + "\n" + right).replace("­", "")
+        t = (left + "\n" + right).replace("\xad", "")
         pages.append(re.sub(r"(\w)-\r?\n(\w)", r"\1\2", t))     # "inter-\nference" -> "interference"
+        if len(full) < 3:
+            full.append(tp.get_text_range())              # whole width: titles span both columns
     doc.close()
-    return Paper(pdf, pages, "pypdfium2")
+    front = first_text_page(full)
+    title_, authors = _title_block(front)
+    return Paper(pdf, pages, "pypdfium2", title=title_, authors=authors, front=front)
 
 
 def read(pdf: Path) -> Paper:
@@ -152,10 +181,10 @@ def read(pdf: Path) -> Paper:
 
 # ── what the paper says about itself ─────────────────────────────────────────
 def ids(paper: Paper):
-    """The paper's own DOI / arXiv id. Searched on page 1 only (title block, running header,
-    footer): searching the whole text returns the first *cited* DOI from the references
+    """The paper's own DOI / arXiv id. Searched on the title page only (page 1, or the first page
+    with text after a cover sheet: title block, running header, footer): searching the whole text returns the first *cited* DOI from the references
     (Hariyawan 2023 came out as 10.1155/2017/9324035). None is better than someone else's id."""
-    first = paper.front or (paper.pages[0] if paper.pages else "")
+    first = paper.front or first_text_page(paper.pages)
     doi, arx = DOI_RE.search(first), ARXIV_RE.search(first)
     return (doi.group(1).rstrip(".") if doi else None, arx.group(1) if arx else None)
 
@@ -241,8 +270,8 @@ def slug(md: dict):
     words = [w for w in re.findall(r"[a-z0-9]+", _ascii(title_).lower()) if w not in _STOP]
     missing = [n for n, v in (("first author", surname), ("year", year_), ("title", words)) if not v]
     if missing:
-        return None, "no " + ", ".join(missing) + " found on page 1"
-    return f"{surname}-{year_}-{'-'.join(words[:3])}", "from page 1"
+        return None, "no " + ", ".join(missing) + " found on the title page"
+    return f"{surname}-{year_}-{'-'.join(words[:3])}", "from the title page"
 
 
 def skeleton(paper: Paper, pdf_name: str, original_name: str | None = None) -> str:
