@@ -1,0 +1,14 @@
+filters:
+  and:
+    - file.inFolder("Papers")
+    - file.ext == "md"
+    - file.name != "Papers Index"
+views:
+  - type: table
+    name: Papers
+    order:
+      - file.name
+      - file.mtime
+    sort:
+      - property: file.name
+        direction: ASC

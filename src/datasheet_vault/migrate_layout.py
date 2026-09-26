@@ -45,11 +45,12 @@ import sys
 import time
 from pathlib import Path
 
-from file_pdfs import clean_name
-from vaultpath import find_vault, write_text
+from datasheet_vault import config
+from datasheet_vault.file_pdfs import clean_name
+from datasheet_vault.vaultpath import find_vault, write_text
 
 FIELDS = ["action", "source", "target", "category", "reason"]
-PARSE_CACHE = Path(__file__).resolve().parent / "output"   # parse.py caches, keyed by PDF stem
+PARSE_CACHE = config.cache_dir()   # parse.py caches, keyed by PDF stem
 TWIN = " (datasheet).md"
 INDEX_NAMES = {"component index", "#datasheets", "datasheet parameter tables"}
 _LINK = re.compile(r"\[\[([^\]|#]+)(#[^\]|]*)?(\|[^\]]*)?\]\]")

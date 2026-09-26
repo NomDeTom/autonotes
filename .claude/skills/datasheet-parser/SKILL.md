@@ -5,43 +5,45 @@ description: How to run the datasheet-parser scripts in this repo to pull struct
 
 # datasheet-parser
 
-Full detail lives in `README.md` in this folder — read it for the vault pipeline
-(`twin_notes.py` etc.) and the accuracy/precision numbers. This skill is the short version:
-which script to reach for, and the one real gap to know about before trusting pin output.
+Full detail lives in `README.md` and `docs/` in this repo: the vault pipeline (`dsvault
+ingest`) and the reader measurements. This skill is the short version: which command to reach
+for, and the one real gap to know about before trusting pin output.
 
 ## Setup (once per machine)
 
 ```bash
-python -m pip install pdfplumber pypdf click
+python -m venv .venv && .venv/bin/pip install -e .     # add '[docling]' for the full pipeline
+.venv/bin/dsvault doctor                              # what's installed
 ```
 
-`pdftotext` (poppler) must also be on PATH — ships with Git for Windows in `mingw64/bin`.
-Confirm with `which pdftotext`. No `AUTONOTES_VAULT` setup is needed for plain extraction —
-that's only for the vault-note pipeline (stage 2+ of the README).
+`pdftotext` (poppler) must also be on PATH for `dsvault textspec`; it ships with Git for Windows
+in `mingw64/bin`. No vault is needed for plain extraction; that's only for the pipeline.
 
-Point a script at the PDF's path directly, or drop it into `input/datasheets/` and run
-`python parse.py --all`.
+Point a command at the PDF's path directly, or drop it into `input/datasheets/` and run
+`dsvault parse --all`. Caches go to the cache directory `dsvault doctor` prints (`output/` in
+this checkout).
 
-## Which script for which question
+## Which command for which question
 
-| Question | Script |
+| Question | Command |
 |---|---|
-| Device info / Vin-Vout / interfaces (small analog/power ICs) | `python parse.py datasheet.pdf` |
-| I²C register map with bit fields | `python parse.py datasheet.pdf --registers-only` |
-| A claim made in prose ("up to 36 V input") | `python textspec.py datasheet.pdf` |
-| Anything in a **huge** doc (MCU datasheet, vendor TRM, 50+ pages) | `python trm.py ...` |
+| Device info / Vin-Vout / interfaces (small analog/power ICs) | `dsvault parse datasheet.pdf` |
+| I²C register map with bit fields | `dsvault parse datasheet.pdf --registers-only` |
+| A claim made in prose ("up to 36 V input") | `dsvault textspec datasheet.pdf` |
+| Anything in a **huge** doc (MCU datasheet, vendor TRM, 50+ pages) | `dsvault trm ...` |
+| A document already in the vault | its `<doc>.text.md` (grep; `=== PAGE n ===` markers) and `<doc>.data.json` |
 
-For an MCU datasheet (this is the common case for board bring-up), always start with `trm.py`:
+For an MCU datasheet (this is the common case for board bring-up), always start with `trm`:
 
 ```bash
-python trm.py index input/manuals/PART.pdf              # one-off, builds output/PART/text.txt
-python trm.py toc   input/manuals/PART.pdf --filter pin  # find the pinout chapter/page
-python trm.py find  input/manuals/PART.pdf "Pin Definition|Pinout" -C 2
+dsvault trm index input/manuals/PART.pdf              # one-off, builds <cache>/PART/text.txt
+dsvault trm toc   input/manuals/PART.pdf --filter pin  # find the pinout chapter/page
+dsvault trm find  input/manuals/PART.pdf "Pin Definition|Pinout" -C 2
 ```
 
-## Pin lists: read the real table, don't trust `trm.py pins` blind
+## Pin lists: read the real table, don't trust `dsvault trm pins` blind
 
-`trm.py pins` is built for **single-column index→signal tables** (e.g. Rockchip's IOMUX
+`dsvault trm pins` is built for **single-column index→signal tables** (e.g. Rockchip's IOMUX
 list: `12  SPI0_CLK`, one pair per row). It matches on a bare `\d+\s+[A-Z_]+` regex and picks
 the densest page(s).
 
@@ -86,6 +88,6 @@ full alternate-function / remap-function detail that the diagram abbreviates.
 ## Worked example
 
 `CH32V203F8U6` (QFN20) pin list was built this way — table pages found via
-`trm.py find ... "Pin Definition"`, diagram located on the same page as the part number
-(`trm.py find ... "F8U6"`), then extracted per the method above. Output:
-`output/CH32V203DS0/ch32v203f8u6_pins.json`.
+`dsvault trm find ... "Pin Definition"`, diagram located on the same page as the part number
+(`dsvault trm find ... "F8U6"`), then extracted per the method above. Output:
+`<cache>/CH32V203DS0/ch32v203f8u6_pins.json`.

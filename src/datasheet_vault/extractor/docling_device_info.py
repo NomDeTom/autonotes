@@ -17,8 +17,8 @@ import json
 import re
 from pathlib import Path
 
-from extractor.device_info import DeviceInfo, device_info_from
-from extractor.docling_tables import fix_symbol_pua
+from datasheet_vault.extractor.device_info import DeviceInfo, device_info_from
+from datasheet_vault.extractor.docling_tables import fix_symbol_pua
 
 
 _PART = re.compile(r"^[A-Za-z]{1,6}[-_]?\d{2,}[A-Za-z0-9\-_/,. x]*$")

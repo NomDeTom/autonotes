@@ -4,9 +4,9 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
-from extractor.i2c_registers import Register
-from extractor.elec_chars import ElecSection
-from extractor.device_info import DeviceInfo
+from datasheet_vault.extractor.i2c_registers import Register
+from datasheet_vault.extractor.elec_chars import ElecSection
+from datasheet_vault.extractor.device_info import DeviceInfo
 
 
 # ── Registers ─────────────────────────────────────────────────────────────────

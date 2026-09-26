@@ -24,7 +24,8 @@ try:
 except AttributeError:
     pass
 
-from extractor.textindex import (
+from datasheet_vault import config
+from datasheet_vault.extractor.textindex import (
     build_index,
     cache_path_for,
     find_registers,
@@ -32,7 +33,7 @@ from extractor.textindex import (
     search,
 )
 
-CACHE_DIR = Path("output")
+CACHE_DIR = config.cache_dir()
 
 
 def _ensure_index(pdf: Path, force: bool = False) -> Path:

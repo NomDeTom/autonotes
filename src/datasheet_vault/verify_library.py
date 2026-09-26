@@ -25,8 +25,8 @@ import re
 import sys
 from pathlib import Path
 
-import enrichment
-import vaultpath
+from datasheet_vault import config, enrichment
+from datasheet_vault import vaultpath
 
 LEVELS = {"high", "medium", "low", "none"}
 SKIP = ("SUPERSEDED - ", "DUPLICATE - ")
@@ -45,7 +45,7 @@ def main():
 
     fail, warn, regs, checked_values = {}, [], 0, 0
     exports = {}
-    for folder in (root / "Parametrics", root / "Reference Material" / "TI Parametrics"):
+    for folder in (root / f for f in config.vault(root)["enrichment"]["folders"]):
         exports.update({e.file: e for e in enrichment.load_exports(folder)})
     names = {}
     for md in root.rglob("*.md"):

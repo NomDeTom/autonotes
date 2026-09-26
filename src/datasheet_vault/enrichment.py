@@ -22,8 +22,20 @@ person verifies one reading.
 Overrides (ti_overrides.json) are corrections a person made with recorded evidence and a check
 date, so they count as verification: {"by": "ti_overrides.json", "on": checked, "evidence": why}.
 
-Adapters register in ADAPTERS; each has `detect(path) -> bool` and `load(path) -> Export`.
+Adapters. Built in: TiParametric. Others register under the `datasheet_vault.enrichment` entry-point
+group (`[project.entry-points."datasheet_vault.enrichment"] name = "pkg.module:Class"`). An adapter is a
+class with:
+
+    name                  source id recorded on every reading, e.g. "ti_export"
+    flag_prefix           prefix of its flags ("ti" -> ti_datasheet_mismatch)
+    detect(path) -> bool  is this file one of mine? (read the headers; never raise)
+    load(path) -> Export  rows keyed by norm(part number)
+    values(rec) -> dict   one row as fields: vin_min, vin_max, vout_min, vout_max, iout_max (used as
+                          readings) and any others (kept in the data file, shown on the card)
+    part_of(rec) -> str   the row's part number as the table wrote it
+    richness(rec) -> int  how much the row carries, to choose between rows for one part
 """
+import importlib.metadata
 import csv
 import io
 import json
@@ -114,7 +126,7 @@ def _read_rows(path: Path):
     if path.suffix.lower() == ".csv":
         return list(csv.reader(path.open(encoding="utf-8")))
     # xlsx: TI's stylesheet defeats openpyxl; xlsx_to_csv reads the sheet XML directly
-    from xlsx_to_csv import convert
+    from datasheet_vault.xlsx_to_csv import convert
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "sheet.csv"
         convert(path, out)
@@ -122,7 +134,9 @@ def _read_rows(path: Path):
 
 
 class TiParametric:
+    """TI parametric-selector export (.xlsx as downloaded, or .csv)."""
     name = "ti_export"
+    flag_prefix = "ti"
 
     @staticmethod
     def detect(path: Path) -> bool:
@@ -153,8 +167,54 @@ class TiParametric:
                                        for i in range(len(header)) if header[i]}
         return Export(TiParametric.name, path.name, category, date, table)
 
+    @staticmethod
+    def values(rec):
+        vals = {}
+        for header, (key, scale) in NUMERIC.items():
+            v = num(rec.get(header))
+            if v is not None:
+                vals[key] = round(v * scale, 6)
+        for header, key in TEXT.items():
+            if rec.get(header):
+                vals[key] = rec[header]
+        return vals
+
+    @staticmethod
+    def part_of(rec):
+        return rec.get(PART_HEADER, "")
+
+    @staticmethod
+    def unmapped(rec):
+        return {h: v for h, v in rec.items()
+                if v and h not in NUMERIC and h not in TEXT and h != PART_HEADER}
+
+    @staticmethod
+    def richness(rec):
+        return sum(1 for h in list(NUMERIC) + list(TEXT) if str(rec.get(h, "")).strip())
+
+
+def _plugins():
+    try:
+        eps = importlib.metadata.entry_points(group="datasheet_vault.enrichment")
+    except Exception:                                      # noqa: BLE001 — broken metadata
+        return []
+    out = []
+    for ep in eps:
+        try:
+            out.append(ep.load())
+        except Exception as e:                             # noqa: BLE001 — a bad plugin is skipped
+            print(f"enrichment adapter {ep.name!r} failed to load: {e}")
+    return out
+
 
 ADAPTERS = [TiParametric]
+ADAPTERS += [a for a in _plugins() if a.name not in {x.name for x in ADAPTERS}]
+BY_NAME = {a.name: a for a in ADAPTERS}
+
+
+def adapter_for(path: Path):
+    """The first adapter that recognises `path`, or None."""
+    return next((a for a in ADAPTERS if a.detect(path)), None)
 
 
 def load_exports(folder: Path):
@@ -168,10 +228,9 @@ def load_exports(folder: Path):
     for f in files:
         if f.suffix.lower() == ".csv" and f.stem in stems_with_xlsx:
             continue
-        for adapter in ADAPTERS:
-            if adapter.detect(f):
-                out.append(adapter.load(f))
-                break
+        adapter = adapter_for(f)
+        if adapter:
+            out.append(adapter.load(f))
     return out
 
 
@@ -182,29 +241,17 @@ def load_overrides():
     return {k: v for k, v in data.items() if not k.startswith("_")}
 
 
-def _richness(rec):
-    return sum(1 for h in list(NUMERIC) + list(TEXT) if str(rec.get(h, "")).strip())
-
-
 def match(exports, keys):
     """The richest export row for any of the candidate part keys (INA3221 appears under both
     Amplifiers and Digital power monitors; the monitor row carries far more)."""
     found = [(e, e.rows[k]) for k in keys if k for e in exports if k in e.rows]
     if not found:
         return None, None
-    return max(found, key=lambda c: _richness(c[1]))
+    return max(found, key=lambda c: BY_NAME[c[0].adapter].richness(c[1]))
 
 
-def export_values(rec):
-    vals = {}
-    for header, (key, scale) in NUMERIC.items():
-        v = num(rec.get(header))
-        if v is not None:
-            vals[key] = round(v * scale, 6)
-    for header, key in TEXT.items():
-        if rec.get(header):
-            vals[key] = rec[header]
-    return vals
+def export_values(rec, adapter=TiParametric):
+    return adapter.values(rec)
 
 
 # ── applying to one document ─────────────────────────────────────────────────
@@ -220,18 +267,27 @@ def apply(data: dict, exports, overrides, part_keys):
     Idempotent: previous readings from any enrichment source are removed first, so a refreshed
     export replaces the old one instead of stacking on it.
     """
-    data.setdefault("enrichment", {}).pop(TiParametric.name, None)
+    enr = data.setdefault("enrichment", {})
+    for name in BY_NAME:
+        enr.pop(name, None)
     for p in data.get("params", []):
-        p["readings"] = [r for r in p.get("readings", []) if r.get("source") != TiParametric.name]
-    exp, rec = match(exports, part_keys)
-    if not exp:
-        return data
-    vals = export_values(rec)
-    data["enrichment"][TiParametric.name] = {
+        p["readings"] = [r for r in p.get("readings", []) if r.get("source") not in BY_NAME]
+    for adapter in ADAPTERS:
+        mine = [e for e in exports if e.adapter == adapter.name]
+        exp, rec = match(mine, part_keys)
+        if exp:
+            _apply_one(data, adapter, exp, rec)
+    ov = next((overrides[k] for k in part_keys if k in overrides), None)
+    if ov and TiParametric.name in enr:
+        enr[TiParametric.name]["override"] = ov
+    return data
+
+
+def _apply_one(data, adapter, exp, rec):
+    vals = adapter.values(rec)
+    data["enrichment"][adapter.name] = {
         "file": exp.file, "category": exp.category, "date": exp.date,
-        "part": rec.get(PART_HEADER, ""), "values": vals,
-        "unmapped": {h: v for h, v in rec.items()
-                     if v and h not in NUMERIC and h not in TEXT and h != PART_HEADER},
+        "part": adapter.part_of(rec), "values": vals, "unmapped": adapter.unmapped(rec),
     }
     params = {p["key"]: p for p in data.setdefault("params", [])}
     for key, (lo_f, hi_f) in PARAM_FIELDS.items():
@@ -246,12 +302,8 @@ def apply(data: dict, exports, overrides, part_keys):
                  "confidence": "none", "page": None, "flags": []}
             data["params"].append(p)
             params[key] = p
-        p["readings"].append({"source": TiParametric.name, "file": exp.file, "date": exp.date,
+        p["readings"].append({"source": adapter.name, "file": exp.file, "date": exp.date,
                               "category": exp.category, "min": lo, "max": hi})
-    ov = next((overrides[k] for k in part_keys if k in overrides), None)
-    if ov:
-        data["enrichment"][TiParametric.name]["override"] = ov
-    return data
 
 
 def reconcile(p: dict, override=None):
@@ -260,10 +312,14 @@ def reconcile(p: dict, override=None):
     The document's own fused value (from fuse.py, already stored in p) is one side; an external
     reading is the other. Verification and overrides are applied last and never lose.
     """
-    ext = [r for r in p.get("readings", []) if r.get("source") == TiParametric.name]
+    # one external source decides: the first adapter (in ADAPTERS order) with a reading
+    ext = next(([r for r in p.get("readings", []) if r.get("source") == a.name]
+                for a in ADAPTERS if any(r.get("source") == a.name for r in p.get("readings", []))), [])
+    mismatch = f"{BY_NAME[ext[0]['source']].flag_prefix}_datasheet_mismatch" if ext else None
     doc_value = (p.get("doc_min"), p.get("doc_max"))
     doc_conf = p.get("doc_confidence", "none")
-    flags = [f for f in p.get("flags", []) if f not in ("ti_datasheet_mismatch", "ti_override_applied")]
+    stale = {f"{a.flag_prefix}_datasheet_mismatch" for a in ADAPTERS} | {"ti_override_applied"}
+    flags = [f for f in p.get("flags", []) if f not in stale]
     contested = False
     lo, hi, conf = doc_value[0], doc_value[1], doc_conf
     if ext:
@@ -284,7 +340,7 @@ def reconcile(p: dict, override=None):
             # Against a weak document reading the export is right far more often — TPS54202's
             # Vout "0.1-7" was assembled from unrelated rows; TI says 0.6-26.
             contested = True
-            flags.append("ti_datasheet_mismatch")
+            flags.append(mismatch)
             if doc_conf == "high":
                 conf = "medium"
             else:

@@ -26,14 +26,18 @@ import glob
 import hashlib
 import json
 import logging
+import re
 import sys
 from collections import Counter
 from pathlib import Path
 
 import pdfplumber
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from datasheet_vault import config  # noqa: E402
+
 HERE = Path(__file__).resolve().parent.parent
-OUT = HERE / "output" / "docling"
+OUT = config.cache_dir() / "docling"
 
 
 def sha16(pdf: Path) -> str:
@@ -42,6 +46,9 @@ def sha16(pdf: Path) -> str:
         for b in iter(lambda: f.read(1 << 20), b""):
             h.update(b)
     return h.hexdigest()[:16]
+
+
+_CID = re.compile(r"\(cid:\d+\)")
 
 
 def chars(text: str) -> Counter:
@@ -87,9 +94,13 @@ def audit(pdf: Path, min_lost: int, pad: float = 1.0):
                 continue
             page = doc.pages[p - 1]
             try:
-                words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
+                # faux-bold text is printed several times, offset a hair: keep one copy
+                words = page.dedupe_chars().extract_words(keep_blank_chars=False,
+                                                          use_text_flow=False)
             finally:
                 page.close()
+            # glyphs without a Unicode mapping come out as "(cid:56)"; no reader has their text
+            words = [w for w in words if not _CID.search(w["text"])]
             for tid, (x0, y0, x1, y1), ct, nr, nc in by_page[p]:
                 inside = [w["text"] for w in words
                           if x0 - pad <= (w["x0"] + w["x1"]) / 2 <= x1 + pad

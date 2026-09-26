@@ -11,8 +11,8 @@ import json
 import re
 from pathlib import Path
 
-from extractor.docling_tables import fix_symbol_pua
-import textspec
+from datasheet_vault.extractor.docling_tables import fix_symbol_pua
+from datasheet_vault import textspec
 
 
 def _texts(cache: Path, last=None):

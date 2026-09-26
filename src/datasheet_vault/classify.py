@@ -27,7 +27,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-import vaultpath
+from datasheet_vault import vaultpath
 
 DEFAULT_VAULT = None        # resolved at run time by vaultpath.find_vault()
 SUFFIX = " (datasheet)"

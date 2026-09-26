@@ -23,7 +23,8 @@ import re
 import sys
 from pathlib import Path
 
-from extractor import paper_source as ps
+from datasheet_vault import config
+from datasheet_vault.extractor import paper_source as ps
 
 
 def pdfs(paths):
@@ -49,7 +50,7 @@ def cmd_extract(a):
     for p in pdfs(a.paths):
         paper = ps.read(p)
         # -o DIR puts <stem>.txt beside notes; the default matches trm.py's cache.
-        target = (outdir / (p.stem + ".txt")) if outdir else Path("output") / p.stem / "text.txt"
+        target = (outdir / (p.stem + ".txt")) if outdir else config.cache_dir() / p.stem / "text.txt"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(paper.text, encoding="utf-8")
         print(f"{target}  ({len(paper.pages)} pages, {paper.backend})")
@@ -62,34 +63,7 @@ def cmd_outline(a):
 
 
 def cmd_skeleton(a):
-    paper = ps.read(a.pdf)
-    md = ps.metadata(paper)
-    src = f"doi:{md['doi']}" if md["doi"] else (f"arXiv:{md['arxiv']}" if md["arxiv"] else "—")
-    lines = [
-        f"# {md['title'] or Path(a.pdf).stem}",
-        "",
-        f"**Authors:** {md['authors'] or '—'}",
-        f"**Venue:** {md['venue'] or '—'} ({md['year'] or '—'})",
-        f"**Source:** {src} · [[{Path(a.pdf).name}]] ({len(paper.pages)} pp)",
-        "**Read on:** —",
-        "**Relevance:** —",
-        "",
-        "---",
-        "",
-        "## Abstract (as published)",
-        "",
-        md["abstract"] or "—",
-        "",
-        "## What it claims",
-        "",
-        "## Numbers and models worth lifting",
-        "",
-        "## Outline",
-        "",
-    ]
-    lines += [f"- {o['label'] + '. ' if o['label'] else ''}{o['title']} (p{o['page']})"
-              for o in md["outline"]]
-    body = "\n".join(lines) + "\n"
+    body = ps.skeleton(ps.read(a.pdf), Path(a.pdf).name)
     if a.out:
         Path(a.out).write_text(body, encoding="utf-8")
         print(a.out)

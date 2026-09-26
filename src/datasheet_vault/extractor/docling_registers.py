@@ -26,8 +26,8 @@ import json
 import re
 from pathlib import Path
 
-from extractor.docling_tables import _walk, fix_symbol_pua
-from extractor.i2c_registers import Register, _build_col_map, _is_bitfield_table, _row_to_field
+from datasheet_vault.extractor.docling_tables import _walk, fix_symbol_pua
+from datasheet_vault.extractor.i2c_registers import Register, _build_col_map, _is_bitfield_table, _row_to_field
 
 _ADDR = r"(?:0x)?[0-9A-Fa-f]{1,4}h?"
 _HEAD_ADDR = re.compile(

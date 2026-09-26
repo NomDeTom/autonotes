@@ -20,6 +20,7 @@ Tables:
               extractor, confidence, flags)
     registers(doc, name, address, reset, page, description)
     register_fields(doc, register, address, bits, name, access, reset, description)
+    relations(doc, related_doc, part, status, evidence)   -- status: confirmed | suggested
     pages(doc, page, text)      -- FTS5 full-text index over every page of every .text.md
 
 Example queries:
@@ -27,6 +28,7 @@ Example queries:
     SELECT doc, key FROM params WHERE contested AND verified_by IS NULL;   -- needs a person
     SELECT * FROM readings WHERE doc='tps55287' AND key='vin';            -- why it is contested
     SELECT doc, page, snippet(pages, 2, '[', ']', '…', 12) FROM pages WHERE pages MATCH 'IQ NEAR inversion';
+    SELECT doc, evidence FROM relations WHERE related_doc='SX1261-2_DS_V2.2';  -- documents about it
 """
 import argparse
 import json
@@ -35,7 +37,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-import vaultpath
+from datasheet_vault import vaultpath
 
 SCHEMA = """
 CREATE TABLE documents(doc TEXT PRIMARY KEY, file TEXT, path TEXT, sha256 TEXT, pages INTEGER,
@@ -58,11 +60,14 @@ CREATE TABLE registers(doc TEXT, name TEXT, address TEXT, reset TEXT, page INTEG
     description TEXT);
 CREATE TABLE register_fields(doc TEXT, register TEXT, address TEXT, bits TEXT, name TEXT,
     access TEXT, reset TEXT, description TEXT);
+CREATE TABLE relations(doc TEXT, related_doc TEXT, part TEXT, status TEXT
+    CHECK (status IN ('confirmed','suggested')), evidence TEXT);
 CREATE VIRTUAL TABLE pages USING fts5(doc UNINDEXED, page UNINDEXED, text,
     tokenize = 'unicode61');
 CREATE INDEX params_key ON params(key, confidence);
 CREATE INDEX spec_doc ON spec_rows(doc, page);
 CREATE INDEX spec_symbol ON spec_rows(symbol);
+CREATE INDEX relations_to ON relations(related_doc);
 """
 _PAGE = re.compile(r"^=== PAGE (\d+) ===$", re.M)
 
@@ -124,6 +129,10 @@ def build(vault: Path, out: Path):
                            [(doc, reg.get("name"), reg.get("address"), f.get("bits"),
                              f.get("name"), f.get("access"), f.get("reset"), f.get("description"))
                             for f in reg.get("fields", [])])
+        for status, key in (("confirmed", "relates_to"), ("suggested", "relates_to_suggested")):
+            db.executemany("INSERT INTO relations VALUES (?,?,?,?,?)",
+                           [(doc, r.get("doc"), r.get("part"), status, r.get("evidence"))
+                            for r in d.get(key) or []])
         text_file = data_file.with_name(doc + ".text.md")
         if text_file.exists():
             rows = list(split_pages(text_file.read_text(encoding="utf-8")))

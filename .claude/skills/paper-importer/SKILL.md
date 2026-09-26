@@ -6,7 +6,7 @@ description: >
   import, read, or summarise papers, or points at a folder of PDFs in the vault.
   Sibling of the datasheet-parser skill in this repo; same shape, different
   fields. The mechanical part (inventory, text sidecars, outline, skeleton
-  note, page render) is papers.py; the reading is done by hand from the text.
+  note, page render) is `dsvault papers`; the reading is done by hand from the text.
 ---
 
 # Paper importer
@@ -19,21 +19,21 @@ folder belongs to. Follows the `vault-notes` conventions for placement and index
 
 | | |
 |---|---|
-| Interpreter | the repo `.venv` (see README "Setup"); `papers.py` additionally needs `pymupdf` |
-| Script | `papers.py` at the repo root |
+| Interpreter | the repo `.venv` with the package installed (see README "Install"); Docling gives the best reading, pypdfium2 is the fallback |
+| Command | `dsvault papers` |
 | Papers | `<project>/YYYY-MM-DD-<topic>/*.pdf` — the vault folder the notes live in; PDFs already there are processed in place and not moved |
-| Text sidecars | `<same folder>/text/<stem>.txt` via `-o`; without `-o` the cache goes to `output/<stem>/text.txt` like `trm.py` |
+| Text sidecars | `<same folder>/text/<stem>.txt` via `-o`; without `-o` the cache goes to `<cache>/<stem>/text.txt` like `dsvault trm` |
 | Notes | `<same folder>/<author>-<year>-<slug>.md` |
 | Folder index | `<same folder>/YYYY-MM-DD-<topic>.md` |
 
-If pymupdf is missing: `pip install pymupdf` into the repo venv.
+For the best reading install the `[docling]` extra; without it `dsvault papers` falls back to pypdfium2.
 
 ## Workflow
 
 ### 1. Inventory
 
 ```
-papers.py inventory <folder>
+dsvault papers inventory <folder>
 ```
 
 One block per PDF: pages, text layer or SCANNED, year, DOI / arXiv id, title guess.
@@ -43,16 +43,16 @@ another paper's reference list or the venue metadata; say in the note how.
 ### 2. Extract
 
 ```
-papers.py extract <folder> -o <folder>/text
+dsvault papers extract <folder> -o <folder>/text
 ```
 
-Column-aware reading order, hyphenation folded, `=== PAGE n ===` markers (trm.py's, so
-`trm.py find <pdf> PATTERN` searches a paper once extracted). Equations
+Column-aware reading order, hyphenation folded, `=== PAGE n ===` markers (`dsvault trm`'s, so
+`dsvault trm find <pdf> PATTERN` searches a paper once extracted). Equations
 do not survive; when a note needs one, cite the equation number and page and read it
-off the PDF (`papers.py render <pdf> <page>` for a PNG). Known noise: running
+off the PDF (`dsvault papers render <pdf> <page>` for a PNG). Known noise: running
 headers, figure axis ticks, references bleeding into the last section.
 
-`papers.py outline <pdf>` prints the numbered headings — a reading aid, unreliable
+`dsvault papers outline <pdf>` prints the numbered headings — a reading aid, unreliable
 on two-column IEEE layouts.
 
 ### 3. Anchor the relevance first
@@ -63,7 +63,7 @@ points at code, not at a topic.
 
 ### 4. Read and write one note per paper
 
-`papers.py skeleton <pdf> -o <note>.md` gives the header and abstract; the rest
+`dsvault papers skeleton <pdf> -o <note>.md` gives the header and abstract; the rest
 is written from the sidecar. Shape:
 
 ```markdown

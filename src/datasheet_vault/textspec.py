@@ -26,13 +26,14 @@ is precisely how the existing page-1 extractor produces "Vout 3-36V" for a 0.8-2
 is split into column streams on runs of 3+ spaces *before* any pattern is applied, and no pattern is
 ever allowed to span a column boundary.
 """
+import argparse
 import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-import vaultpath
+from datasheet_vault import vaultpath
 
 # A number with an optional hyphen before its unit: "36-V", "36V", "36 V", "2.2-MHz"
 _N = r"(\d+(?:\.\d+)?)"
@@ -271,11 +272,11 @@ def has_register_map(pdf: Path):
 
 
 def main():
-    if len(sys.argv) < 2:
-        sys.exit("usage: python textspec.py <pdf> [more.pdf ...]")
+    ap = argparse.ArgumentParser(description="Values claimed in a datasheet's prose (pdftotext).")
+    ap.add_argument("pdfs", nargs="+", type=Path)
+    args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    for arg in sys.argv[1:]:
-        pdf = Path(arg)
+    for pdf in args.pdfs:
         result = extract(pdf)
         print(f"\n=== {pdf.name} ===")
         if "_error" in result:

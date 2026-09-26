@@ -9,6 +9,9 @@ output/*
 .venv/
 __pycache__/
 *.pyc
+*.egg-info/
+build/
+dist/
 
 # Machine-local vault location override (see vaultpath.py); the vault itself lives outside the repo.
 .autonotes-vault

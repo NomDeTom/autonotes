@@ -1,4 +1,4 @@
-# datasheet-parser
+# datasheet-vault
 
 Turns electronics PDFs — datasheets, application notes, user manuals, errata, research papers — into a searchable, queryable reference library inside an [Obsidian](https://obsidian.md) vault.
 
@@ -23,55 +23,57 @@ A tool someone else can download, point at an Obsidian vault, and leave running:
 - **Hooks for live data.** Places where outside scripts can supply things that change — prices and stock from JLC or LCSC — keyed by the part numbers the library already holds.
 - **Evidence, not answers.** Every value keeps the page it came from and every reading behind it; agreement between independent sources is corroboration, and only a person can mark a value verified.
 
-**Where it stands:** the pipeline, the ingest automation (systemd), Docling / OCR reading, TI enrichment and the Obsidian side work and are in daily use on one library (~230 documents). Packaging (`pip install` with optional extras, a `doctor` command, a per-vault config file), the enrichment inbox, document-type profiles, the price hook and a cross-platform watcher are planned — see [Roadmap](docs/Roadmap.md).
+**Where it stands:** in daily use on one library (~230 documents): the pipeline, the `dsvault` command, ingest automation (systemd), Docling / OCR reading, the enrichment inbox (TI selector exports; adapters are plugins), document types with links to the parts they concern, the papers route, and the Obsidian side. The price hook and a cross-platform watcher are planned; see [Roadmap](docs/Roadmap.md).
 
 ## Install
 
-Python 3.11+. Two virtual environments, because Docling is large and has its own dependency tree.
+Python 3.11+. Not on PyPI yet; install from a checkout:
 
 ```bash
-# 1. the pipeline
 python -m venv .venv
-.venv/bin/pip install pdfplumber pypdf click        # pypdfium2 arrives with pdfplumber
-
-# 2. Docling (recommended) — CPU-only torch; skip the GPU wheels
-python -m venv ~/docling-venv
-TMPDIR=/var/tmp ~/docling-venv/bin/pip install \
-    --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple \
-    docling
-# its OCR engine pulls the GUI build of OpenCV (needs libGL); swap it for the headless build
-~/docling-venv/bin/pip uninstall -y rapidocr opencv-python
-~/docling-venv/bin/pip install opencv-python-headless
-
-# 3. OCR for scans (optional): RapidOCR without its GUI-OpenCV dependency, plus its backend
-~/docling-venv/bin/pip install --no-deps rapidocr
-~/docling-venv/bin/pip install onnxruntime
-
-export DOCLING_PYTHON=~/docling-venv/bin/python     # the pipeline re-runs Docling steps under it
+.venv/bin/pip install -e .                  # light readers only: pypdf text, pdfplumber tables
+.venv/bin/pip install -e '.[docling]'       # + Docling (~2 GB with models) — recommended
+.venv/bin/pip install -e '.[docling,ocr]'   # + RapidOCR, for PDFs without a text layer
 ```
+
+This installs the `dsvault` command. On a CPU-only machine, install torch from the CPU index first, or pip fetches the GPU wheels: `pip install --index-url https://download.pytorch.org/whl/cpu torch`.
+
+**Docling in its own venv** (keeps the ~2 GB dependency tree apart): install `docling` there, and name its interpreter as `docling_python` in the machine config (below) or `DOCLING_PYTHON`. Docling steps then run under it. For OCR in that venv, install `rapidocr` with `--no-deps` plus `onnxruntime` and `opencv-python-headless`: RapidOCR's default OpenCV is the GUI build, which needs libGL.
 
 The first Docling run downloads ~500 MB of layout and table models to `~/.cache/huggingface`.
 
-**Results are not guaranteed to be deterministic across installs.** Docling does not currently pin its models concretely: installing a given Docling version fixes its code and the table model (TableFormer, tag `v2.3.0`), but the layout model is fetched at revision `main` the first time it is needed. Two installs of the same Docling version can therefore get different layout weights, and layout drives what the tables and text come out as. On one machine, runs are repeatable once the models are cached: keep `~/.cache/huggingface` and set `HF_HUB_OFFLINE=1` so nothing is fetched again. Each conversion records the Docling version it was made with (`output/docling/<sha>/manifest.json`).
+**Results are not guaranteed to be deterministic across installs.** Docling pins its code and the table model (TableFormer, tag `v2.3.0`), but fetches the layout model at revision `main` the first time it is needed. So two installs of the same Docling version can get different layout weights, and layout decides how tables and text come out. On one machine, runs repeat once the models are cached: keep `~/.cache/huggingface` and set `HF_HUB_OFFLINE=1`. Each conversion records its Docling version in `<cache>/docling/<sha>/manifest.json`.
 
-`requirements.txt` lists the same three packages for step 1 (`.venv/bin/pip install -r requirements.txt`).
+**pdftotext** (optional, fallback only): `apt install poppler-utils`, `brew install poppler`, or Git for Windows' `mingw64/bin`. Under WSL without root, `wsl/pdftotext` wraps the Windows binary: `install -m 755 wsl/pdftotext ~/.local/bin/pdftotext`.
 
-**pdftotext** (optional, fallback only): `apt install poppler-utils`, `brew install poppler`, or Git for Windows' `mingw64/bin`. Under WSL without root, `wsl/pdftotext` wraps the Windows binary — `install -m 755 wsl/pdftotext ~/.local/bin/pdftotext`.
+## Quick start
+
+```bash
+dsvault init ~/Notes/AutoNotes --set-default   # Library/, Import files/, Parametrics/, Views/, settings
+dsvault doctor                                 # which readers are installed, and what's missing
+cp ~/Downloads/*.pdf ~/Notes/AutoNotes/"Import files"/
+dsvault ingest                                 # file, read, write sidecars and cards
+```
+
+Open the folder in Obsidian (or add it to an existing vault). Settings: [Configuration](docs/Configuration.md).
 
 ## Documentation
 
 | Page | |
 |---|---|
 | [Readers](docs/Readers.md) | how a PDF is read: Docling first, the other readers, and the measurements behind that |
-| [Vault layout](docs/Vault-layout.md) | the folders the scripts expect, and how they find the vault |
-| [Running](docs/Running.md) | the ingest pass, systemd automation, and every script |
+| [Configuration](docs/Configuration.md) | machine and vault settings, and how the vault is found |
+| [Vault layout](docs/Vault-layout.md) | the folders the pipeline expects |
+| [Running](docs/Running.md) | the ingest pass, systemd automation, and every command |
 | [Evidence model](docs/Evidence-model.md) | what a value in `.data.json` means: readings, confidence, contested, verified |
-| [Enrichment](docs/Enrichment.md) | vendor parametric exports and vetted overrides |
+| [Document types](docs/Document-types.md) | datasheet, manual, app note, errata, paper: detection and what each gets |
+| [Linking](docs/Linking.md) | documents linked to the parts they concern |
+| [Enrichment](docs/Enrichment.md) | vendor tables from the inbox, the adapter interface, vetted overrides |
 | [Obsidian](docs/Obsidian.md) | cards, Bases views, search |
 | [SQL](docs/SQL.md) | the derived database and example queries |
 | [Migration](docs/Migration.md) | moving a folder-per-category vault to the Library layout |
 | [Gotchas](docs/Gotchas.md) | what goes wrong with PDFs and with the machine |
-| [Repository layout](docs/Repository-layout.md) | what each file is for, and what's legacy |
+| [Repository layout](docs/Repository-layout.md) | what each module is for, and what's legacy |
 | [Roadmap](docs/Roadmap.md) | what's planned |
 
 ## Licence

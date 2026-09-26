@@ -20,7 +20,7 @@ import json
 import re
 from pathlib import Path
 
-import vaultpath
+from datasheet_vault import vaultpath
 
 NOTES = "## Notes"
 ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3}
@@ -33,8 +33,26 @@ OWNED = [
     "product_type", "topology", "converts_voltage", "steps_down",
     "is_converter", "is_charger", "is_ldo", "is_power_monitor", "is_protection", "is_load_switch",
     "is_mcu", "is_rf", "is_sensor", "is_buck", "is_boost", "is_buck_boost", "is_linear",
-    "ti_part", "lifecycle", "generated",
+    "ti_part", "lifecycle", "related", "related_suggested", "generated",
 ]
+# a datasheet's card lists the documents about its part with a live query (the reverse of their
+# `related`), so it cannot go stale
+ABOUT_THIS_PART = """## Documents about this part
+
+```base
+filters:
+  and:
+    - file.hasLink(this.file)
+    - doc_type != "datasheet"
+views:
+  - type: table
+    name: Documents about this part
+    order:
+      - file.name
+      - doc_type
+      - category
+```
+"""
 # Properties a person owns and cards.py never writes: category, verified (list of params checked),
 # verified_on, verified_note, lcsc (correction), original_name, tags, aliases, …
 # The schema-1 cards wrote a generated boolean `verified`; that one is dropped on regeneration.
@@ -121,6 +139,9 @@ def properties(data: dict, pdf: Path) -> dict:
                              *(f for p in params.values() for f in p.get("flags", []))})
     props["product_type"] = ptype or None
     props["topology"] = topo or None
+    if d.get("doc_type") != "datasheet":
+        props["related"] = [f"[[{r['doc']}]]" for r in d.get("relates_to") or []]
+        props["related_suggested"] = [f"[[{r['doc']}]]" for r in d.get("relates_to_suggested") or []]
     props["generated"] = data.get("extraction", {}).get("generated")
     return props
 
@@ -154,9 +175,18 @@ def body(data: dict, pdf: Path) -> str:
         summary = ", ".join(f"{by[c]} {c}" for c in ("high", "medium", "low") if c in by)
         lines += [f"{len(rows)} spec-table rows ({summary}) and "
                   f"{len(data.get('registers', []))} registers in the data file.", ""]
+    links = [("", r) for r in d.get("relates_to") or []] + \
+        [(" (suggested)", r) for r in d.get("relates_to_suggested") or []]
+    if links:
+        lines += ["**About:** " + " · ".join(f"[[{r['doc']}]]{tag} — {r['evidence']}"
+                                             for tag, r in links), ""]
+    if d.get("doc_type") == "datasheet":
+        lines += [ABOUT_THIS_PART]
     lines += ["> [!note] Generated", "> Everything above **Notes** is rewritten by "
-              "`cards.py`. Write below it, or add your own properties. To mark values you have "
-              "checked against the PDF, add `verified: [vin, vout]` (and `verified_on`).", ""]
+              "`dsvault cards`. Write below it, or add your own properties. To mark values you have "
+              "checked against the PDF, add `verified: [vin, vout]` (and `verified_on`). To correct a "
+              "link, add `related_confirmed` / `related_rejected`; to correct the type, "
+              "`doc_type_override`.", ""]
     return "\n".join(lines)
 
 
@@ -170,7 +200,8 @@ def render(card: Path, data: dict, pdf: Path) -> str:
     props = properties(data, pdf)
     out = ["---"]
     for k in OWNED:
-        out.append(f"{k}: {yaml_value(props.get(k))}")
+        if k in props:                                # related* only on non-datasheet cards
+            out.append(f"{k}: {yaml_value(props.get(k))}")
     for k in order:                                   # everything the person added, verbatim
         if k in OWNED:
             continue

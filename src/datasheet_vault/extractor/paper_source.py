@@ -22,7 +22,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent.parent
+from datasheet_vault import config
+
 PAGE_MARKER = "=== PAGE %d ==="     # trm.py's convention, so `trm.py find` works on a paper cache
 
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>|]+?)(?=[\s\"<>|,;)]|$)")
@@ -51,7 +52,7 @@ class Paper:
 
 
 def _docling_cache(pdf: Path):
-    c = HERE / "output" / "docling" / hashlib.sha256(pdf.read_bytes()).hexdigest()[:16]
+    c = config.cache_dir() / "docling" / hashlib.sha256(pdf.read_bytes()).hexdigest()[:16]
     return c if c.is_dir() else None
 
 
@@ -211,3 +212,69 @@ def metadata(paper: Paper) -> dict:
             "doi": doi, "arxiv": arx, "abstract": abstract(paper),
             "outline": [{"page": p, "label": lab, "title": t} for p, lab, t in outline(paper)],
             "read_by": paper.backend}
+
+
+_STOP = {"a", "an", "the", "of", "on", "in", "for", "and", "to", "with", "via", "by", "from", "at",
+         "its", "towards", "toward", "using", "under", "into", "is", "are", "vs", "versus"}
+
+
+_PARTICLES = {"el", "al", "de", "da", "di", "du", "le", "la", "van", "von", "der", "den", "ten"}
+_PLACEHOLDER = {"author", "authors", "anonymous", "anon", "blind", "submission"}
+
+
+def _ascii(s: str) -> str:
+    import unicodedata
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+
+
+def slug(md: dict):
+    """-> (slug, why): `<first-author>-<year>-<topic>`, or (None, what is missing)."""
+    authors, year_, title_ = md.get("authors") or "", md.get("year"), md.get("title") or ""
+    first = re.split(r",|;| and |&", authors)[0].strip()
+    first = re.sub(r"\b(et al\.?|jr\.?|dr\.?)", "", first, flags=re.I).strip()
+    toks = first.split()
+    if len(toks) >= 2 and toks[-2].lower() in _PARTICLES:          # "N. El Rachkidy", "J. van Dam"
+        toks = toks[:-2] + [toks[-2] + toks[-1]]
+    surname = re.sub(r"[^a-z]", "", _ascii(toks[-1]).lower()) if toks else ""
+    if surname in _PLACEHOLDER:                                     # an anonymised submission
+        surname = ""
+    words = [w for w in re.findall(r"[a-z0-9]+", _ascii(title_).lower()) if w not in _STOP]
+    missing = [n for n, v in (("first author", surname), ("year", year_), ("title", words)) if not v]
+    if missing:
+        return None, "no " + ", ".join(missing) + " found on page 1"
+    return f"{surname}-{year_}-{'-'.join(words[:3])}", "from page 1"
+
+
+def skeleton(paper: Paper, pdf_name: str, original_name: str | None = None) -> str:
+    """A reading note with the metadata filled in and the reading left to a person."""
+    md = metadata(paper)
+    src = f"doi:{md['doi']}" if md["doi"] else (f"arXiv:{md['arxiv']}" if md["arxiv"] else "—")
+    lines = [
+        f"# {md['title'] or Path(pdf_name).stem}",
+        "",
+        f"**Authors:** {md['authors'] or '—'}",
+        f"**Venue:** {md['venue'] or '—'} ({md['year'] or '—'})",
+        f"**Source:** {src} · [[{pdf_name}]] ({len(paper.pages)} pp)",
+    ]
+    if original_name and original_name != pdf_name:
+        lines.append(f"**Original filename:** `{original_name}`")
+    lines += [
+        "**Read on:** —",
+        "**Relevance:** —",
+        "",
+        "---",
+        "",
+        "## Abstract (as published)",
+        "",
+        md["abstract"] or "—",
+        "",
+        "## What it claims",
+        "",
+        "## Numbers and models worth lifting",
+        "",
+        "## Outline",
+        "",
+    ]
+    lines += [f"- {o['label'] + '. ' if o['label'] else ''}{o['title']} (p{o['page']})"
+              for o in md["outline"]]
+    return "\n".join(lines) + "\n"

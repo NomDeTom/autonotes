@@ -5,8 +5,9 @@ The pipeline scripts previously each carried one machine's absolute vault path,
 which made them unusable anywhere else. Resolution order, first hit wins:
 
   1. an explicit `--vault` argument
-  2. the `AUTONOTES_VAULT` environment variable
-  3. a `.autonotes-vault` file next to these scripts, containing the path on its first line
+  2. `DSVAULT_VAULT` (or the older `AUTONOTES_VAULT`), else `vault` in the machine config
+     (config.machine_config_path())
+  3. a `.autonotes-vault` file at the root of a source checkout (older setups)
   4. a short list of conventional locations for the current platform
 
 Failure is explicit: a message naming all four mechanisms, rather than a stack trace from a path
@@ -17,8 +18,10 @@ import shutil
 import sys
 from pathlib import Path
 
-CONFIG_FILE = Path(__file__).resolve().parent / ".autonotes-vault"
-ENV_VAR = "AUTONOTES_VAULT"
+from datasheet_vault import config
+
+CONFIG_FILE = (config.CHECKOUT or config.PACKAGE_DIR) / ".autonotes-vault"
+ENV_VAR = "DSVAULT_VAULT"
 VAULT_LEAF = Path("AutoNotes") / "Reference Material"
 
 # Conventional spots to try, in order. Nothing here names a particular machine: the vault is
@@ -86,13 +89,14 @@ def find_vault(explicit=None, required=True):
                      "  expected a folder containing 'Component Index.md' or 'attachments/' dirs")
         return p
 
-    env = os.environ.get(ENV_VAR)
+    env = config.vault_hint()
     if env:
         found = _resolve_root(Path(env).expanduser())
         if found:
             return found
         if required:
-            sys.exit(f"{ENV_VAR} is set to {env}, which does not look like the vault")
+            sys.exit(f"the vault is set to {env} ({ENV_VAR}, AUTONOTES_VAULT or "
+                     f"{config.machine_config_path()}), which does not look like the vault")
 
     if CONFIG_FILE.exists():
         line = CONFIG_FILE.read_text(encoding="utf-8").strip().splitlines()
@@ -113,10 +117,11 @@ def find_vault(explicit=None, required=True):
     if not required:
         return None
     sys.exit(
-        "Cannot locate the AutoNotes vault. Set it one of these ways:\n"
-        f"  --vault /path/to/AutoNotes/Reference Material\n"
+        "Cannot locate the vault. Set it one of these ways:\n"
+        f"  --vault /path/to/AutoNotes\n"
         f"  export {ENV_VAR}=/path/to/AutoNotes        (setx on Windows)\n"
-        f"  echo /path/to/AutoNotes > {CONFIG_FILE.name}\n"
+        f"  vault = \"/path/to/AutoNotes\" in {config.machine_config_path()}\n"
+        "  dsvault init /path/to/new-vault           (to start one)\n"
         "  or place the vault at ~/AutoNotes, ~/Documents/AutoNotes, or one folder below either"
     )
 

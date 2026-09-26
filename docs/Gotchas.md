@@ -8,7 +8,7 @@
 - **pdfplumber shifts TYP into MIN** where the MIN column is empty.
 - **pdftotext** mis-decodes some subset fonts (Semtech: `LoRa` → `-P3B`) and `-layout` shears table rows.
 - **Some PDFs have no text layer** — scans, image tiles, or text drawn as vector outlines. Every text reader returns nothing; they are flagged `no_text_layer` and OCR'd if RapidOCR is installed.
-- **Some equations and figures are images.** No text route exists — render the page (`papers.py render`) and read it.
+- **Some equations and figures are images.** No text route exists — render the page (`dsvault papers render`) and read it.
 - **Vendor prose cross-references can be wrong** (every in-text equation reference in BQ25798 §10.2.2 points at the one before). Trust the number beside the equation.
 - **A file's name is not its identity.** Distributor names (`2410121637_Vendor-PART_C2759992`), download suffixes (`(1)`), stock-code-only names (`C28646261.pdf`) — identity is the sha256; names are cleaned on filing and the LCSC code is kept in `document.ids.lcsc`.
 - **A paper's DOI is on its first page.** Searching the whole text returns the first *cited* DOI.

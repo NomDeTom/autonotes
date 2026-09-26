@@ -40,17 +40,23 @@ import subprocess
 import sys
 from pathlib import Path
 
-import classify
-import enrichment
-import fuse
-import vaultpath
+from datasheet_vault import __version__, classify, config, doctypes
+from datasheet_vault import enrichment
+from datasheet_vault import fuse
+from datasheet_vault import vaultpath
 import dataclasses
 
-from extractor import docling_device_info, docling_prose, docling_registers
-from extractor.docling_tables import extract as docling_rows, fix_symbol_pua, norm_unit, to_number
+from datasheet_vault.extractor import docling_device_info, docling_prose, docling_registers
+from datasheet_vault.extractor.docling_tables import extract as docling_rows, fix_symbol_pua, norm_unit, to_number
 
-HERE = Path(__file__).resolve().parent
-OUTPUT = HERE / "output"
+OUTPUT = config.cache_dir()
+SETTINGS = config.VAULT_DEFAULTS                # replaced by the vault's settings in main()
+
+
+def readers_ok(name):
+    """Enabled in the vault config. Docling's cache is read whether or not Docling is installed
+    here: a cache converted on another machine is as good as one converted on this one."""
+    return config.reader_enabled(SETTINGS, name)
 SCHEMA = "autonotes.data/2"
 PAGE_MARKER = "=== PAGE %d ==="
 TWIN_SUFFIX = " (datasheet)"
@@ -74,11 +80,16 @@ def sha256(path: Path) -> str:
 
 
 def parser_commit():
-    try:
-        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=HERE,
-                              capture_output=True, text=True).stdout.strip() or None
-    except OSError:
-        return None
+    """The checkout's commit when run from source, else the installed version."""
+    if config.CHECKOUT:
+        try:
+            out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=config.CHECKOUT,
+                                 capture_output=True, text=True).stdout.strip()
+            if out:
+                return out
+        except OSError:
+            pass
+    return __version__
 
 
 def docling_version(cache: Path):
@@ -161,7 +172,7 @@ def docling_page_extras(cache: Path):
     titles and legends) as the picture's children, but the Markdown export leaves it out. Only
     items with letters are kept, so bare axis ticks ("80%", "2.5") don't flood the search.
     Run-together: an item Docling read without its word spaces (see docling_prose.run_together)."""
-    from extractor.docling_prose import run_together
+    from datasheet_vault.extractor.docling_prose import run_together
     figures, together = {}, set()
     for js in sorted(cache.glob("p[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9].json")):
         doc = json.loads(js.read_text(encoding="utf-8"))
@@ -226,7 +237,7 @@ def build_text(pdf, digest, raw_pages, dpages, today, ocr_pages=None, coverage=(
             f"docling_cache_pages: {coverage[0]}",
             f"ocr_cache_pages: {coverage[1]}",
             f"generated: {today}",
-            "generator: datasheet-parser/sidecars.py",
+            "generator: datasheet-vault sidecars",
             "---",
             "",
             f"# {pdf.stem} — full text",
@@ -299,19 +310,17 @@ def best_registers(*candidates):
 
 
 # ── data ─────────────────────────────────────────────────────────────────────
-def doc_type(pdf: Path) -> str:
-    n = pdf.stem
-    if "Papers" in pdf.parts:
-        return "paper"
-    if re.search(r"(?i)(^|[_ -])UM([_ -]|$)|user.?manual", n):
-        return "user_manual"
-    if re.search(r"(?i)errata", n):
-        return "errata"
-    if re.search(r"(?i)TRM|reference.?manual", n):
-        return "reference_manual"
-    if re.search(r"(?i)^AN[_ -]?\d|application.?note|^an\d|app.?note|^dn\d|^slva|^swra|^TB\d", n):
-        return "app_note"
-    return "datasheet"
+def doc_type(pdf: Path, page1: str = "", card: dict | None = None):
+    """-> (type, evidence); see doctypes.py."""
+    return doctypes.detect(pdf, page1, (card or {}).get("doc_type_override"))
+
+
+def page_text(text: str, n: int) -> str:
+    parts = re.split(r"^=== PAGE (\d+) ===$", text or "", flags=re.M)
+    for i in range(1, len(parts) - 1, 2):
+        if int(parts[i]) == n:
+            return parts[i + 1]
+    return ""
 
 
 def load_parse(stem: str):
@@ -400,14 +409,14 @@ def _looks_like_part(s) -> bool:
 
 
 def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, overrides=None,
-               curated=None, ocr=False):
+               curated=None, ocr=False, page1=None):
     flags_extra = []
     info, elec, registers, text = load_parse(pdf.stem)
     readers = {"registers": "pdfplumber" if registers else None,
                "device_info": "pdfplumber" if info else None,
                "prose": "pdftotext" if text else None,
                "tables": "pdfplumber" if elec else None}
-    if not ocr and _docling_complete(cache, n_pages):
+    if not ocr and readers_ok("docling") and _docling_complete(cache, n_pages):
         # Docling is the reader wherever it is installed and has converted the document:
         # nothing from pdfplumber or pdftotext is used, cached or not, so every document is read
         # the same way. They remain the fallback for documents Docling has not reached.
@@ -453,13 +462,18 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
              "max": "" if r["max"] is None else str(r["max"]), "unit": r["unit"]})
     d_elec = [{"name": k, "specs": v} for k, v in d_sections.items()]
 
-    kind = doc_type(pdf)
-    prev = previous(pdf)
     card = card_props(pdf)
+    # Docling's page 1 and pypdf's can differ (reading order, spacing): the first specific
+    # answer wins, so filing (pypdf) and sidecars agree
+    kind, kind_why = doc_type(pdf, page1 or "", card)
+    if kind == "datasheet" and kind_why == "default":
+        kind, kind_why = doc_type(pdf, raw_pages.get(1, ""), card)
+    prof = doctypes.profile(kind)
+    prev = previous(pdf)
     prev_doc = prev.get("document", {})
     original_name = card.get("original_name") or prev_doc.get("original_name") or pdf.name
     params = []
-    if kind == "datasheet" and (info or d_rows):
+    if prof["params"] and (info or d_rows):
         fused = fuse.fuse(info or {}, elec, text, d_elec)
         d_pages = d_elec_pages(d_rows)
         for key, (lo, hi) in fused["values"].items():
@@ -490,9 +504,10 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
                       if p["min"] is not None or p["max"] is not None]
     _apply_verification(data["params"], card, prev.get("params", []), today)
 
-    regs = best_registers(registers, legacy_registers(pdf), prev.get("registers"))
+    regs = best_registers(registers, legacy_registers(pdf), prev.get("registers")) \
+        if prof["registers"] else []
     flags = list(flags_extra)
-    if (text or {}).get("_has_register_map") and not regs:
+    if prof["registers"] and (text or {}).get("_has_register_map") and not regs:
         flags.append("register_map_not_extracted")
 
     ti = data.get("enrichment", {}).get("ti_export", {}).get("values", {})
@@ -520,7 +535,7 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
 
     document = {
         "file": pdf.name, "original_name": original_name, "sha256": digest, "pages": n_pages,
-        "doc_type": kind, "category": category or None,
+        "doc_type": kind, "doc_type_evidence": kind_why, "category": category or None,
         "title": _clean((info or {}).get("title")),
         "parts": [p for p in [_clean((info or {}).get("part_number"))] if p],
         "revision": _revision(pdf.stem),
@@ -529,7 +544,7 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
     }
     if kind == "paper":
         # a paper's own metadata, read by the same code as papers.py (Docling when converted)
-        from extractor import paper_source
+        from datasheet_vault.extractor import paper_source
         meta = paper_source.metadata(paper_source.read(pdf))
         document["paper"] = meta
         document["title"] = meta.get("title") or document["title"]
@@ -540,12 +555,12 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
         "extraction": {
             "generated": today,
             "readers": readers,
-            "tools": {"datasheet-parser": parser_commit(), "docling": docling_version(cache)},
+            "tools": {"datasheet-vault": parser_commit(), "docling": docling_version(cache)},
             "docling_rows": len(d_rows), "pdfplumber_sections": len(elec or []),
             "unit_repairs": repaired,
         },
         "params": data["params"],
-        "spec_rows": merge_rows(d_rows, elec),
+        "spec_rows": merge_rows(d_rows, elec) if prof["spec_rows"] else [],
         "registers": regs,
         "flags": flags,
     }
@@ -687,7 +702,9 @@ def main():
     today = datetime.date.today().isoformat()
     root = vaultpath.root_of(vault)
     exports = []
-    for folder in (root / "Parametrics", root / "Reference Material" / "TI Parametrics"):
+    global SETTINGS
+    SETTINGS = config.vault(root)
+    for folder in (root / f for f in SETTINGS["enrichment"]["folders"]):
         exports += enrichment.load_exports(folder)
     overrides = enrichment.load_overrides()
     curated = {}
@@ -711,7 +728,7 @@ def main():
                                 (cache_coverage(cache), cache_coverage(ocr_cache)), extras)
         use_ocr = used["ocr"] > 0 and used["docling"] + used["pypdf"] == 0
         data = build_data(pdf, digest, len(raw), ocr_cache if use_ocr else cache, raw, today,
-                          exports, overrides, curated, ocr=use_ocr)
+                          exports, overrides, curated, ocr=use_ocr, page1=page_text(text, 1))
         data["extraction"]["text_disagreement_pages"] = used["disagree"]
         if used["disagree"]:
             data["flags"] = sorted(set(data["flags"]) | {"text_readers_disagree"})

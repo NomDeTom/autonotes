@@ -28,12 +28,13 @@ from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(HERE))
-from extractor import docling_registers                             # noqa: E402
-from extractor.docling_prose import run_together                    # noqa: E402
-from extractor.docling_tables import extract as docling_rows        # noqa: E402
+sys.path.insert(0, str(HERE / "src"))   # run from a checkout without installing
+from datasheet_vault import config  # noqa: E402
+from datasheet_vault.extractor import docling_registers                             # noqa: E402
+from datasheet_vault.extractor.docling_prose import run_together                    # noqa: E402
+from datasheet_vault.extractor.docling_tables import extract as docling_rows        # noqa: E402
 
-OUT = HERE / "output" / "docling"
+OUT = config.cache_dir() / "docling"
 
 
 def fmt(v):

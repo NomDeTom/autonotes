@@ -12,11 +12,12 @@ try:
 except AttributeError:
     pass
 
-from extractor.i2c_registers import I2CRegisterExtractor
-from extractor.elec_chars import ElecCharExtractor
-from extractor.device_info import DeviceInfoExtractor
-from extractor.generic import GenericExtractor
-from extractor.output import write_registers, write_elec_chars, write_device_info
+from datasheet_vault import config
+from datasheet_vault.extractor.i2c_registers import I2CRegisterExtractor
+from datasheet_vault.extractor.elec_chars import ElecCharExtractor
+from datasheet_vault.extractor.device_info import DeviceInfoExtractor
+from datasheet_vault.extractor.generic import GenericExtractor
+from datasheet_vault.extractor.output import write_registers, write_elec_chars, write_device_info
 
 # TI document IDs always start with SL (SLVSCE0, SLUSDV2B, …)
 _TI_DOC_RE = __import__("re").compile(r"^SL[A-Z]{2,}", __import__("re").IGNORECASE)
@@ -34,7 +35,7 @@ _TI_DOC_RE = __import__("re").compile(r"^SL[A-Z]{2,}", __import__("re").IGNORECA
               help="Force generic (non-TI) extractor for device info")
 def main(pdf_path, parse_all, fmt, registers_only, elec_only, debug, force_generic):
     input_dir = Path("input") / "datasheets"
-    output_dir = Path("output")
+    output_dir = config.cache_dir()
 
     if parse_all:
         pdfs = list(input_dir.glob("*.pdf"))

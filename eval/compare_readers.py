@@ -26,14 +26,15 @@ from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(HERE))
-import vaultpath                                              # noqa: E402
-from enrichment import load_exports, match, export_values, norm  # noqa: E402
-from extractor import docling_device_info, docling_prose, docling_registers  # noqa: E402
-from extractor.docling_tables import extract as docling_rows   # noqa: E402
-from fuse import value_of                                       # noqa: E402
+sys.path.insert(0, str(HERE / "src"))   # run from a checkout without installing
+from datasheet_vault import config  # noqa: E402
+from datasheet_vault import vaultpath                                              # noqa: E402
+from datasheet_vault.enrichment import load_exports, match, export_values, norm  # noqa: E402
+from datasheet_vault.extractor import docling_device_info, docling_prose, docling_registers  # noqa: E402
+from datasheet_vault.extractor.docling_tables import extract as docling_rows   # noqa: E402
+from datasheet_vault.fuse import value_of                                       # noqa: E402
 
-OUT = HERE / "output"
+OUT = config.cache_dir()
 
 
 def cache_for(pdf):

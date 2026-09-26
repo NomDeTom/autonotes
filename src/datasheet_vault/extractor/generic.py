@@ -19,7 +19,7 @@ from typing import Optional
 
 import pdfplumber
 
-from extractor.device_info import DeviceInfo, PackageVariant
+from datasheet_vault.extractor.device_info import DeviceInfo, PackageVariant
 
 
 # ── Text cleaning ─────────────────────────────────────────────────────────────

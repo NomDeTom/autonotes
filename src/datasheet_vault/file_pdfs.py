@@ -38,7 +38,8 @@ check
     Reports PDFs outside an `attachments/` folder, names that break the conventions, PDFs no note
     links to, and anything still sitting in `Import files/`. Exit 1 if any are found.
 
-.filing-rules.json (optional, in the vault's `Reference Material/`), first match wins:
+Filing rules come from `[[filing.rules]]` in <vault>/datasheet-vault.toml; a vault without that
+file keeps the older .filing-rules.json (in the vault's `Reference Material/`). First hit wins:
     {"rules": [{"match": "(?i)^(SX|LR)1\\d|AN1200", "folder": "RF/LoRa"},
                {"text": "(?i)USB\\s+hub", "folder": "Comms"}]}
 `match` tests the filename, `text` tests page 1. Folders are relative to `Reference Material/`.
@@ -53,9 +54,10 @@ import sys
 import time
 from pathlib import Path
 
-from vaultpath import dedupe, find_vault, path_key, root_of, write_text
+from datasheet_vault import config, doctypes
+from datasheet_vault.vaultpath import dedupe, find_vault, path_key, root_of, write_text
 
-PLAN_FIELDS = ["action", "source", "sha256", "folder", "name", "reason", "page1"]
+PLAN_FIELDS = ["action", "source", "sha256", "folder", "name", "reason", "page1", "doc_type", "detected"]
 MARK_PREFIXES = ("DUPLICATE - ", "SUPERSEDED - ")
 RULES_FILE = ".filing-rules.json"
 
@@ -126,6 +128,9 @@ def vault_pdfs(vault: Path):
 
 
 def load_rules(vault: Path):
+    cfg = config.vault(root_of(vault))
+    if cfg["_source"]:                                  # datasheet-vault.toml wins
+        return cfg["filing"]["rules"]
     f = vault / RULES_FILE
     if not f.exists():
         return []
@@ -209,6 +214,11 @@ def cmd_plan(args):
             continue
         seen_hash[digest] = src.name
 
+        kind, kind_why = doctypes.detect(src, text)
+        row.update(doc_type=kind, detected=kind)
+        if kind == "paper" and library:
+            rows.append(_plan_paper(vault, src, row, kind_why, planned_names))
+            continue
         name = clean_name(src.stem) + ".pdf"
         folder, why = rule_folder(rules, src.name, text)
         kin = by_family.get(family_key(src.stem), [])
@@ -228,6 +238,8 @@ def cmd_plan(args):
             else:
                 folder, why = "?", "no rule or neighbour — choose a folder"
         row.update(action="file", folder=folder, name=name, reason=why)
+        if kind != "datasheet":
+            row["reason"] += f"; {kind.replace('_', ' ')} ({kind_why})"
 
         # versions of the same document already filed
         mine = version_of(src.stem)
@@ -271,6 +283,26 @@ def cmd_plan(args):
               f"{(r['folder'] + '/' if r['folder'] else '')}{r['name']}   [{r['reason']}]")
 
 
+def _plan_paper(vault, src, row, why, planned_names):
+    """A paper goes to Papers/attachments/<slug>.pdf, the slug proposed from page 1."""
+    from datasheet_vault.extractor import paper_source
+    try:
+        md = paper_source.metadata(paper_source.read(src))
+        slug, slug_why = paper_source.slug(md)
+    except Exception as e:                                  # noqa: BLE001 — unreadable: a person names it
+        slug, slug_why = None, f"could not read it ({e.__class__.__name__})"
+    taken = slug and ((vault / "Papers" / f"{slug}.md").exists() or (slug.lower() in planned_names))
+    if not slug or taken:
+        row.update(action="?", folder="?", name=f"{slug or 'SLUG'}.pdf",
+                   reason=f"paper ({why}); " + (f"slug {slug} is taken" if taken else slug_why)
+                   + " — set name to <first-author>-<year>-<topic>.pdf and folder to empty")
+        return row
+    planned_names.add(slug.lower())
+    row.update(action="file", folder="", name=f"{slug}.pdf",
+               reason=f"paper ({why}); slug {slug_why}")
+    return row
+
+
 # ── apply ────────────────────────────────────────────────────────────────────
 def read_plan(path: Path):
     with open(path, encoding="utf-8", newline="") as fh:
@@ -280,6 +312,8 @@ def read_plan(path: Path):
 def target_of(vault: Path, row) -> Path:
     if row["action"] in ("rename", "mark"):
         return Path(row["source"]).with_name(row["name"])
+    if is_library(vault) and row.get("doc_type") == "paper":
+        return vault / "Papers" / "attachments" / row["name"]
     if is_library(vault):
         stem = Path(row["name"]).stem
         return vault / "Library" / stem / row["name"]
@@ -328,7 +362,8 @@ def cmd_apply(args):
         if path_key(dst) in targets:
             problems.append(f"{src.name}: two rows target {dst.name}")
         targets.add(path_key(dst))
-        if is_library(vault) and r["action"] == "file" and dst.parent.exists():
+        if is_library(vault) and r["action"] == "file" and r.get("doc_type") != "paper" \
+                and dst.parent.exists():
             problems.append(f"{src.name}: document folder already exists: {dst.parent.name}")
         if not is_library(vault) and r["action"] == "file" and not (vault / r["folder"]).is_dir() \
                 and not args.mkdir:
@@ -354,14 +389,27 @@ def cmd_apply(args):
         write_text(journal_path, json.dumps(journal, indent=1))   # after every op: crash-safe
         print(f"  {op:4} {src.name} -> {dst.relative_to(vault)}")
         card = dst.with_name(dst.stem + ".md")
+        if is_library(vault) and r["action"] == "file" and r.get("doc_type") == "paper":
+            card = vault / "Papers" / (dst.stem + ".md")
         if is_library(vault) and r["action"] == "file" and not card.exists():
-            # starter card: cards.py fills in everything except `category` and `## Notes`
-            write_text(card, f"---\ncategory: {json.dumps(r['folder'])}\n"
-                             f"original_name: {json.dumps(src.name)}\n---\n\n## Notes\n")
+            write_text(card, _starter(r, dst, src))
             journal["ops"].append({"op": "create", "to": str(card), "sha256": sha256(card)})
             write_text(journal_path, json.dumps(journal, indent=1))
     if not args.dry_run:
         print(f"journal: {journal_path}")
+
+
+def _starter(r, dst, src) -> str:
+    """A paper's reading note (metadata filled, the reading left to a person), or a starter card
+    that cards.py completes: everything except `category`, overrides and `## Notes`."""
+    if r.get("doc_type") == "paper":
+        from datasheet_vault.extractor import paper_source
+        return paper_source.skeleton(paper_source.read(dst), dst.name, src.name)
+    props = [f"category: {json.dumps(r['folder'])}", f"original_name: {json.dumps(src.name)}"]
+    kind = r.get("doc_type")
+    if kind and kind != r.get("detected") and kind in doctypes.PROFILES:
+        props.append(f"doc_type_override: {json.dumps(kind)}")      # the reviewer changed it
+    return "---\n" + "\n".join(props) + "\n---\n\n## Notes\n"
 
 
 # ── undo ─────────────────────────────────────────────────────────────────────

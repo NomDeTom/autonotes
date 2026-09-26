@@ -40,19 +40,27 @@ import sys
 import time
 from pathlib import Path
 
-import vaultpath
+from datasheet_vault import config, enrichment, readers, vaultpath
 
-HERE = Path(__file__).resolve().parent
 PY = sys.executable
+SETTINGS = config.VAULT_DEFAULTS                # replaced by the vault's settings in main()
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "autonotes-ingest"
 MARKED = ("DUPLICATE - ", "SUPERSEDED - ", "REVIEW - ")
 PARTIAL = re.compile(r"^(\.syncthing\.|~syncthing~|\.~|~\$)|\.(tmp|part|crdownload)$", re.I)
 
 
-def inbox_pdfs(inbox: Path):
+def _inbox(inbox: Path, suffixes):
     return sorted(p for p in inbox.iterdir()
-                  if p.is_file() and p.suffix.lower() == ".pdf"
+                  if p.is_file() and p.suffix.lower() in suffixes
                   and not p.name.startswith(MARKED) and not PARTIAL.search(p.name))
+
+
+def inbox_pdfs(inbox: Path):
+    return _inbox(inbox, (".pdf",))
+
+
+def inbox_tables(inbox: Path):
+    return _inbox(inbox, (".xlsx", ".csv"))
 
 
 def settled(paths, seconds: float):
@@ -67,10 +75,10 @@ def run(cmd, log, env=None, check=False):
     """Run a step; its output goes to the per-pass log file, not the console."""
     log.write(f"\n$ {' '.join(str(c) for c in cmd)}\n")
     log.flush()
-    r = subprocess.run([str(c) for c in cmd], cwd=HERE, env=env, stdout=log,
+    r = subprocess.run([str(c) for c in cmd], env=env, stdout=log,
                        stderr=subprocess.STDOUT, text=True)
     if check and r.returncode:
-        raise RuntimeError(f"{Path(str(cmd[1])).name} exited {r.returncode}")
+        raise RuntimeError(f"{cmd[2]} exited {r.returncode}")
     return r.returncode
 
 
@@ -105,7 +113,7 @@ def docling_env():
 
 def extract(docs, root, log, max_pages, queue: Path, dry):
     """Docling (or queue it), then the pdfplumber parse, for each newly filed PDF."""
-    import twin_notes
+    from datasheet_vault import twin_notes
     notes = []
     for pdf in docs:
         try:
@@ -122,8 +130,10 @@ def _extract_one(pdf, log, max_pages, queue, dry, twin_notes):
     if dry:
         return f"would extract ({n} pp)"
     parts, docling_ok = [], False
-    if n <= max_pages:
-        rc = run([PY, HERE / "docling_extract.py", pdf], log, env=docling_env())
+    if not readers.usable("docling", SETTINGS):
+        parts.append("Docling not available or disabled: pypdf text, pdfplumber tables")
+    elif n <= max_pages:
+        rc = run([PY, "-m", "datasheet_vault.docling_extract", pdf], log, env=docling_env())
         docling_ok = rc == 0
         parts.append(f"Docling {'ok' if docling_ok else 'FAILED — see run log'}")
     else:
@@ -131,8 +141,8 @@ def _extract_one(pdf, log, max_pages, queue, dry, twin_notes):
             fh.write(f"{pdf}\n")
         parts.append(f"{n} pp: pypdf text now, Docling tonight")
     if not has_text_layer(pdf):
-        if os.environ.get("INGEST_OCR", "1") == "1" and n <= max_pages:
-            rc = run([PY, HERE / "docling_extract.py", "--ocr", pdf], log, env=docling_env())
+        if SETTINGS["ingest"]["ocr"] and readers.usable("rapidocr", SETTINGS) and n <= max_pages:
+            rc = run([PY, "-m", "datasheet_vault.docling_extract", "--ocr", pdf], log, env=docling_env())
             parts.append("no text layer: OCR " + ("ok — values flagged `ocr`, check against the "
                                                   "PDF" if rc == 0 else "FAILED (is the [ocr] "
                                                   "extra installed?)"))
@@ -141,7 +151,7 @@ def _extract_one(pdf, log, max_pages, queue, dry, twin_notes):
         return "; ".join(parts)                  # nothing for pdfplumber to read
     # Docling is the reader wherever it is installed and has converted the document; pdfplumber
     # and pdftotext are only the fallback (Docling absent, failed, or deferred to the night)
-    if not docling_ok and n <= 250:
+    if not docling_ok and n <= 250 and readers.usable("pdfplumber", SETTINGS):
         _, _, _, err, _ = twin_notes.run_parser(pdf, timeout=300)
         parts.append("fallback readers (pdfplumber, pdftotext)" + (f": {err}" if err else ""))
     return "; ".join(parts)
@@ -164,7 +174,7 @@ def stale(root: Path):
     """Documents whose Docling (or OCR) cache has grown since their sidecars were built — the
     overnight batch, the deferred manuals, any re-run. Cheap: one frontmatter read and a directory
     listing per document, no PDF opened."""
-    import sidecars
+    from datasheet_vault import sidecars
     out = []
     for d in sorted(p for p in (root / "Library").iterdir() if p.is_dir()):
         if d.name.startswith(MARKED):
@@ -215,11 +225,86 @@ def unfinished(root: Path):
 def build(docs, root, log):
     rc = 0
     if docs:
-        rc |= run([PY, HERE / "sidecars.py", "--vault", root, *sum((["--pdf", d] for d in docs), [])], log)
-        rc |= run([PY, HERE / "cards.py", "--vault", root, *sum((["--doc", d.stem] for d in docs), [])], log)
-    rc |= run([PY, HERE / "build_db.py", "--vault", root], log)
-    verify = run([PY, HERE / "verify_library.py", "--vault", root], log)
+        rc |= run([PY, "-m", "datasheet_vault.sidecars", "--vault", root, *sum((["--pdf", d] for d in docs), [])], log)
+        from datasheet_vault import relations
+        relinked = [f.name[: -len(".data.json")] for f in relations.link(root)]
+        log.write(f"\nlinks changed: {', '.join(relinked) or 'none'}\n")
+        stems = list(dict.fromkeys([d.stem for d in docs] + relinked))
+        rc |= run([PY, "-m", "datasheet_vault.cards", "--vault", root, *sum((["--doc", s] for s in stems), [])], log)
+    rc |= run([PY, "-m", "datasheet_vault.build_db", "--vault", root], log)
+    verify = run([PY, "-m", "datasheet_vault.verify_library", "--vault", root], log)
     return rc, verify
+
+
+def _sha(p: Path) -> str:
+    import hashlib
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def _doc_keys(data: dict, stem: str):
+    d = data.get("document", {})
+    names = [*(d.get("parts") or []), stem, Path(d.get("original_name") or stem).stem]
+    return {enrichment.norm(n) for n in names if n}
+
+
+def documents_matching(root: Path, export) -> list:
+    """Library PDFs whose part numbers appear in `export`."""
+    out = []
+    for f in sorted((root / "Library").glob("*/*.data.json")):
+        stem = f.name[: -len(".data.json")]
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if _doc_keys(data, stem) & set(export.rows):
+            out.append(f.with_name(data["document"].get("file") or stem + ".pdf"))
+    return out
+
+
+def absorb_tables(root: Path, files, log, dry=False, move_unknown=True):
+    """Vendor tables: a recognised one is stored in the vault's first enrichment folder and
+    applied to the documents whose parts it lists; an unknown one is left as `REVIEW - <name>`."""
+    lines, touched = [], []
+    dest_dir = root / SETTINGS["enrichment"]["folders"][0]
+    for f in files:
+        adapter = enrichment.adapter_for(f)
+        if adapter is None:
+            review = f.with_name("REVIEW - " + f.name)
+            if move_unknown and not dry and not review.exists():
+                f.rename(review)
+            lines.append(f"**{f.name}**: no enrichment adapter recognises it"
+                         + (f"; left as `{review.name}`" if move_unknown else ""))
+            continue
+        export = adapter.load(f)
+        dest = dest_dir / f.name
+        in_place = dest.exists() and dest.resolve() == f.resolve()   # re-applying a stored table
+        if dest.exists() and not in_place and _sha(dest) == _sha(f):
+            if move_unknown and not dry:
+                f.rename(f.with_name("DUPLICATE - " + f.name))
+            lines.append(f"**{f.name}**: identical to `{dest.relative_to(root)}`; nothing to do")
+            continue
+        docs = documents_matching(root, export)
+        if not dry:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            if dest.exists() and not in_place:       # a refreshed export: keep the old one, dated
+                old = adapter.load(dest)
+                tag = re.sub(r"[^\w.-]+", "-", old.date or time.strftime("%Y-%m-%d")).strip("-")
+                arch = dest_dir / "0archive" / f"{dest.stem} {tag}{dest.suffix}"
+                arch.parent.mkdir(exist_ok=True)
+                dest.replace(arch)
+            if f.parent != dest_dir:
+                f.replace(dest)
+        touched += docs
+        lines.append(f"**{f.name}** → `{dest.relative_to(root)}` ({adapter.name}, "
+                     f"{len(export.rows)} parts, dated {export.date or 'undated'}): applies to "
+                     + (", ".join(f"[[{d.stem}]]" for d in docs[:20]) + (" …" if len(docs) > 20 else "")
+                        if docs else "no document in the library yet"))
+    touched = list(dict.fromkeys(touched))
+    if touched and not dry:
+        rc, verify = build(touched, root, log)
+        lines.append(f"{len(touched)} document(s) re-enriched" + ("" if rc == 0 else " — with errors, see run log")
+                     + "; library check " + ("passed" if verify == 0 else "**failed**"))
+    return lines
 
 
 def write_report(root: Path, lines):
@@ -243,18 +328,23 @@ def one_pass(root: Path, inbox: Path, args, log):
         return None                                   # still arriving; the next trigger will see them
     stamp = time.strftime("%Y%m%d-%H%M%S")
     plan = STATE / f"plan-{stamp}.tsv"
-    run([PY, HERE / "file_pdfs.py", "--vault", root, "plan", *ready, "-o", plan], log, check=True)
+    run([PY, "-m", "datasheet_vault.file_pdfs", "--vault", root, "plan", *ready, "-o", plan], log, check=True)
     rows = list(csv.DictReader(open(plan, encoding="utf-8"), delimiter="\t"))
 
     lines = []
     if not args.dry_run:
-        run([PY, HERE / "file_pdfs.py", "--vault", root, "apply", plan, "--skip-undecided"], log)
+        run([PY, "-m", "datasheet_vault.file_pdfs", "--vault", root, "apply", plan, "--skip-undecided"], log)
     filed = []
     for r in rows:
         src = Path(r["source"])
         if r["action"] == "file":
-            dst = root / "Library" / Path(r["name"]).stem / r["name"]
+            from datasheet_vault.file_pdfs import target_of
+            dst = target_of(root, r)
             filed.append(dst)
+            if r.get("doc_type") == "paper":
+                lines.append(f"**{src.name}** → paper [[{dst.stem}]]: a reading note with its "
+                             f"metadata is ready; the reading is yours ({r['reason']})")
+                continue
             cat = f", category `{r['folder']}`" if r["folder"] else ", no category yet"
             lines.append(f"**{src.name}** → [[{dst.stem}]]{cat} ({r['reason']})")
         elif r["action"] == "mark":
@@ -289,7 +379,7 @@ def nightly(root: Path, args, log):
         if args.dry_run:
             lines.append(f"would run Docling on {pdf.name}")
             continue
-        rc = run([PY, HERE / "docling_extract.py", pdf], log, env=docling_env())
+        rc = run([PY, "-m", "datasheet_vault.docling_extract", pdf], log, env=docling_env())
         lines.append(f"[[{pdf.stem}]]: nightly Docling {'ok' if rc == 0 else 'FAILED — will retry'}")
     if not args.dry_run:
         done = [p for p, l in zip(todo, lines) if l.endswith(" ok")]
@@ -307,12 +397,18 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--refresh", action="store_true",
                     help="only rebuild documents whose Docling/OCR cache has grown since")
-    ap.add_argument("--max-pages", type=int, default=int(os.environ.get("INGEST_MAX_PAGES", 250)))
-    ap.add_argument("--settle", type=float, default=float(os.environ.get("INGEST_SETTLE_SECONDS", 20)))
+    ap.add_argument("--max-pages", type=int, help="default: [ingest] max_pages in the vault config")
+    ap.add_argument("--settle", type=float, help="default: [ingest] settle_seconds")
     args = ap.parse_args()
     root = vaultpath.root_of(vaultpath.find_vault(args.vault))
     if not (root / "Library").is_dir():
-        sys.exit(f"{root} is not in the Library layout; run migrate_layout.py first")
+        sys.exit(f"{root} is not in the Library layout; run `dsvault migrate` first")
+    global SETTINGS
+    SETTINGS = config.vault(root)
+    if args.max_pages is None:
+        args.max_pages = SETTINGS["ingest"]["max_pages"]
+    if args.settle is None:
+        args.settle = SETTINGS["ingest"]["settle_seconds"]
     inbox = root / "Import files"
     inbox.mkdir(exist_ok=True)                        # a fresh vault may not have one yet
     STATE.mkdir(parents=True, exist_ok=True)
@@ -342,6 +438,12 @@ def main():
             write_report(root, [f"[[{d.stem}]]: caught up after an interrupted pass — {n}"
                                 for d, n in zip(behind, notes)]
                          + ["library check " + ("passed" if verify == 0 else "**failed**")])
+        tables = settled(inbox_tables(inbox), args.settle) if inbox_tables(inbox) else []
+        if tables:                                    # before the PDFs, so new documents get it
+            lines = absorb_tables(root, tables, log, args.dry_run)
+            print("\n".join(lines))
+            if not args.dry_run:
+                write_report(root, lines)
         for _ in range(20):                           # repeat while files keep arriving
             before = inbox_pdfs(inbox)
             lines = one_pass(root, inbox, args, log)

@@ -48,20 +48,29 @@ import sys
 import time
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-OUTPUT = HERE / "output"
+from datasheet_vault import config
+
+OUTPUT = config.cache_dir()
 SCHEMA = 1
 
 
+def _with_package_path(env):
+    """Docling's own venv need not have this package installed: put it on PYTHONPATH."""
+    src = str(config.PACKAGE_DIR.parent)
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (src, env.get("PYTHONPATH")) if p)
+    return env
+
+
 def _reexec_or_die():
-    alt = os.environ.get("DOCLING_PYTHON")
+    alt = config.docling_python()
     # compare unresolved: venvs often symlink to one shared base interpreter
     if alt and os.path.abspath(alt) != os.path.abspath(sys.executable) and not os.environ.get("_DOCLING_REEXEC"):
         os.environ["_DOCLING_REEXEC"] = "1"
-        os.execv(alt, [alt, str(Path(__file__).resolve()), *sys.argv[1:]])
+        _with_package_path(os.environ)
+        os.execv(alt, [alt, "-m", "datasheet_vault.docling_extract", *sys.argv[1:]])
     sys.exit("docling is not importable by this interpreter.\n"
-             "Install it (pip install docling), or set DOCLING_PYTHON to the python of a venv "
-             "that has it.")
+             "Install it (pip install 'datasheet-vault[docling]'), or set docling_python in "
+             f"{config.machine_config_path()} (or DOCLING_PYTHON) to the python of a venv that has it.")
 
 
 try:
@@ -298,8 +307,9 @@ def run_isolated(pdfs, args) -> int:
             before = todo_count(pdf, args)
             if before == 0:
                 break
-            subprocess.run([sys.executable, str(Path(__file__).resolve()), str(pdf), *passthrough,
-                            "--in-process", "--max-chunks", str(args.chunks_per_process)])
+            subprocess.run([sys.executable, "-m", "datasheet_vault.docling_extract", str(pdf),
+                            *passthrough, "--in-process", "--max-chunks", str(args.chunks_per_process)],
+                           env=_with_package_path(dict(os.environ)))
             if todo_count(pdf, args) >= before:
                 print(f"!! {pdf.name}: no progress in a fresh process — see its manifest", flush=True)
                 failed += 1
@@ -308,7 +318,7 @@ def run_isolated(pdfs, args) -> int:
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="dsvault extract", description=__doc__.split("\n\n")[0])
     ap.add_argument("pdfs", nargs="*", type=Path)
     ap.add_argument("--list", type=Path, help="file with one PDF path per line")
     ap.add_argument("--pages", help="restrict to a page range, e.g. 40-60")

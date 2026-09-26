@@ -31,11 +31,10 @@ import time
 from datetime import date
 from pathlib import Path
 
-from fuse import fuse, fmt as fuse_fmt
-import textspec
-import vaultpath
+from datasheet_vault.fuse import fuse, fmt as fuse_fmt
+from datasheet_vault import textspec
+from datasheet_vault import config, vaultpath
 
-PARSER_DIR = Path(__file__).resolve().parent
 DEFAULT_VAULT = None        # resolved at run time by vaultpath.find_vault()
 SUFFIX = " (datasheet)"
 
@@ -91,7 +90,7 @@ def load_cache(pdf: Path):
     Rendering is cheap; parsing is not (~33s/PDF). Keeping them separate means the extraction logic
     can improve and every note re-renders in seconds.
     """
-    out_dir = PARSER_DIR / "output" / pdf.stem
+    out_dir = config.cache_dir() / pdf.stem
     if not (out_dir / "device_info.json").exists():
         return None, None, None, "no cached parse — run without --from-cache first", {}
 
@@ -144,7 +143,7 @@ def cache_textspec(pdf: Path):
     pdftotext is ~0.2s per PDF against pdfplumber's ~30s, so this is cheap enough to redo whenever
     the pattern library changes.
     """
-    out_dir = PARSER_DIR / "output" / pdf.stem
+    out_dir = config.cache_dir() / pdf.stem
     out_dir.mkdir(parents=True, exist_ok=True)
     result = textspec.extract(pdf)
     (out_dir / "textspec.json").write_text(
@@ -154,11 +153,11 @@ def cache_textspec(pdf: Path):
 
 def run_parser(pdf: Path, timeout: int):
     """Run parse.py against one PDF; return (device_info, registers, elec_chars, error)."""
-    out_dir = PARSER_DIR / "output" / pdf.stem
+    out_dir = config.cache_dir() / pdf.stem
     try:
         subprocess.run(
-            [sys.executable, "parse.py", str(pdf)],
-            cwd=PARSER_DIR, timeout=timeout,
+            [sys.executable, "-m", "datasheet_vault.parse", str(pdf)],
+            timeout=timeout,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
     except subprocess.TimeoutExpired:
@@ -383,7 +382,7 @@ def main():
     for i, pdf in enumerate(pdfs, 1):
         note = pdf.with_name(pdf.stem + SUFFIX + ".md")
         if args.cache_only:
-            if (PARSER_DIR / "output" / pdf.stem / "device_info.json").exists() and not args.force:
+            if (config.cache_dir() / pdf.stem / "device_info.json").exists() and not args.force:
                 skipped += 1
                 continue
             if pdf.stat().st_size / 1e6 > args.max_mb:

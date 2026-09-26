@@ -1,0 +1,14 @@
+filters:
+  and:
+    - file.hasProperty("related")
+views:
+  - type: table
+    name: Documents linked to parts
+    order:
+      - file.name
+      - doc_type
+      - related
+      - related_suggested
+    groupBy:
+      property: doc_type
+      direction: ASC
