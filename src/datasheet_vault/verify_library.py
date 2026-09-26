@@ -6,7 +6,7 @@ verify_library.py — check the vault's sidecars and cards; non-zero exit on any
     python verify_library.py --min-registers 415      # fail if the register total drops below
 
 Failures:
-  * a PDF without its `.text.md` or `.data.json`, or (non-paper) without its card
+  * a PDF without its `.text.md`, `.data.json` or card (`<doc>.md`; a paper's is `<slug>.card.md`)
   * a `.text.md` whose page markers don't match the PDF's page count
   * a `.data.json` with the wrong schema, a confidence outside high/medium/low/none, a value
     with no page and no external file behind it (verified values excepted: a person is their
@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 
 from datasheet_vault import config, enrichment
+from datasheet_vault.cards import card_path
 from datasheet_vault import vaultpath
 
 LEVELS = {"high", "medium", "low", "none"}
@@ -64,8 +65,7 @@ def main():
         data = json.loads(data_f.read_text(encoding="utf-8"))
         if data.get("schema") != "autonotes.data/2":
             add("wrong schema", name)
-        paper = data.get("document", {}).get("doc_type") == "paper"
-        if not paper and not card.exists():
+        if not card_path(data_f, data).exists():
             add("missing card", name)
         if text.exists():
             marks = len(re.findall(r"^=== PAGE \d+ ===$", text.read_text(encoding="utf-8"), re.M))

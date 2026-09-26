@@ -18,6 +18,6 @@ related_confirmed: ["[[SX1262_DS]]", LR1121]   # always linked
 related_rejected: [SX1276]                     # never linked
 ```
 
-**The other direction:** each datasheet card embeds a query listing the documents that link to it, so it can't go out of date. The `Related documents` view lists every document with links.
+**The other direction:** each datasheet card embeds a query listing the documents whose cards link to it (papers included, through their `.card.md`), so it can't go out of date. The `Related documents` view lists every document with links.
 
 The database has one row per link in `relations(doc, related_doc, part, status, evidence)`, where `status` is `confirmed` or `suggested`.

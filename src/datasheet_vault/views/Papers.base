@@ -1,14 +1,16 @@
 filters:
   and:
-    - file.inFolder("Papers")
-    - file.ext == "md"
-    - file.name != "Papers Index"
+    - doc_type == "paper"
 views:
   - type: table
     name: Papers
     order:
       - file.name
-      - file.mtime
+      - title
+      - authors
+      - year
+      - note
+      - related
     sort:
-      - property: file.name
-        direction: ASC
+      - property: year
+        direction: DESC

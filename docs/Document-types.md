@@ -11,7 +11,7 @@ Every document has a `doc_type`. It decides which parts of `.data.json` are fill
 | `errata` | ✓ | | | | |
 | `paper` | ✓ | | | | `document.paper`: title, authors, year, venue, DOI / arXiv, abstract, outline |
 
-All types get the full-text sidecar, and all except papers get a card. Every type except `datasheet` is linked to the parts it concerns (see [Linking](Linking.md)).
+Every type gets the full-text sidecar and a card. A paper's card is `Papers/attachments/<slug>.card.md`: `Papers/<slug>.md` is the reading note, and file names are unique in a vault. Every type except `datasheet` is linked to the parts it concerns (see [Linking](Linking.md)).
 
 ## Detection
 
@@ -33,4 +33,4 @@ A paper goes to `Papers/attachments/<slug>.pdf`, not `Library/`. The slug, `<fir
 
 - Docling is not available: the slug is still proposed, from plain text, for a person to check;
 - no author or year is found, for example in an anonymised submission;
-- the slug is taken. Filing writes `Papers/<slug>.md`, a reading note with the title, authors, venue, identifier, original file name, abstract and outline filled in. The reading itself is left to a person. The `Papers` view (`Views/Papers.base`) lists the notes.
+- the slug is taken. Filing writes `Papers/<slug>.md`, a reading note with the title, authors, venue, identifier, original file name, abstract and outline filled in. The reading itself is left to a person. The card, rewritten on every run, carries the title, authors, year, venue, DOI / arXiv id, a link to the note and the paper's `related` parts; the note is never written to after filing. The `Papers` view (`Views/Papers.base`) lists the cards.

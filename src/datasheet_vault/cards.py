@@ -13,7 +13,9 @@ regeneration never loses anything a person wrote:
   yours       every other frontmatter key (category, tags, aliases, description, …)
               and everything from the `## Notes` heading down
 
-Papers are skipped: they carry their own hand-written notes.
+A paper's card is `<slug>.card.md` beside its PDF in Papers/attachments/: `<slug>.md` is the
+person's reading note in Papers/, and file names are unique in the vault. The card carries the
+paper's metadata and links; the note is never touched.
 """
 import argparse
 import json
@@ -175,11 +177,7 @@ def body(data: dict, pdf: Path) -> str:
         summary = ", ".join(f"{by[c]} {c}" for c in ("high", "medium", "low") if c in by)
         lines += [f"{len(rows)} spec-table rows ({summary}) and "
                   f"{len(data.get('registers', []))} registers in the data file.", ""]
-    links = [("", r) for r in d.get("relates_to") or []] + \
-        [(" (suggested)", r) for r in d.get("relates_to_suggested") or []]
-    if links:
-        lines += ["**About:** " + " · ".join(f"[[{r['doc']}]]{tag} — {r['evidence']}"
-                                             for tag, r in links), ""]
+    lines += _about(d)
     if d.get("doc_type") == "datasheet":
         lines += [ABOUT_THIS_PART]
     lines += ["> [!note] Generated", "> Everything above **Notes** is rewritten by "
@@ -197,19 +195,70 @@ def _n(v):
 def render(card: Path, data: dict, pdf: Path) -> str:
     old = card.read_text(encoding="utf-8") if card.exists() else ""
     fm, order, notes = split_card(old)
-    props = properties(data, pdf)
+    paper = data["document"].get("doc_type") == "paper"
+    props = paper_properties(data, pdf) if paper else properties(data, pdf)
+    owned = PAPER_OWNED if paper else OWNED
     out = ["---"]
-    for k in OWNED:
+    for k in owned:
         if k in props:                                # related* only on non-datasheet cards
             out.append(f"{k}: {yaml_value(props.get(k))}")
     for k in order:                                   # everything the person added, verbatim
-        if k in OWNED:
+        if k in owned:
             continue
         if k in LEGACY_OWNED and fm[k][0].split(":", 1)[1].strip() in LEGACY_OWNED[k]:
             continue                                  # schema-1 generated flag, not the person's
         out += fm[k]
     out.append("---")
-    return "\n".join(out) + "\n\n" + body(data, pdf) + "\n" + notes.rstrip() + "\n"
+    text = paper_body(data, pdf, props) if paper else body(data, pdf)
+    return "\n".join(out) + "\n\n" + text + "\n" + notes.rstrip() + "\n"
+
+
+PAPER_OWNED = ["doc_type", "title", "authors", "year", "venue", "doi", "arxiv", "pages",
+               "pdf", "text", "note", "related", "related_suggested", "generated"]
+
+
+def card_path(data_file: Path, data: dict) -> Path:
+    stem = data_file.name[: -len(".data.json")]
+    suffix = ".card.md" if data.get("document", {}).get("doc_type") == "paper" else ".md"
+    return data_file.with_name(stem + suffix)
+
+
+def paper_properties(data: dict, pdf: Path) -> dict:
+    d, meta = data["document"], data["document"].get("paper") or {}
+    ids = d.get("ids") or {}
+    note = pdf.parent.parent / f"{pdf.stem}.md" if pdf.parent.name == "attachments" else None
+    return {
+        "doc_type": "paper", "title": meta.get("title") or d.get("title"),
+        "authors": meta.get("authors"), "year": meta.get("year"), "venue": meta.get("venue"),
+        "doi": ids.get("doi") or meta.get("doi"), "arxiv": ids.get("arxiv") or meta.get("arxiv"),
+        "pages": d.get("pages"), "pdf": f"[[{pdf.name}]]", "text": f"[[{pdf.stem}.text.md]]",
+        "note": f"[[{pdf.stem}]]" if note and note.exists() else None,
+        "related": [f"[[{r['doc']}]]" for r in d.get("relates_to") or []],
+        "related_suggested": [f"[[{r['doc']}]]" for r in d.get("relates_to_suggested") or []],
+        "generated": data.get("extraction", {}).get("generated"),
+    }
+
+
+def paper_body(data: dict, pdf: Path, props: dict) -> str:
+    lines = [f"# {props['title'] or pdf.stem}", ""]
+    who = ", ".join(filter(None, [props["authors"], str(props["year"] or "") or None]))
+    if who:
+        lines += [who, ""]
+    lines += [f"**PDF:** [[{pdf.name}]] · **Full text:** [[{pdf.stem}.text.md|text]] · "
+              + (f"**Reading note:** [[{pdf.stem}]]" if props["note"] else "**Reading note:** none yet"), ""]
+    lines += _about(data["document"])
+    lines += ["> [!note] Generated", "> Everything above **Notes** is rewritten by `dsvault cards`. "
+              "The reading belongs in the note; write below, or add your own properties. To correct "
+              "a link, add `related_confirmed` / `related_rejected`.", ""]
+    return "\n".join(lines)
+
+
+def _about(d: dict) -> list:
+    links = [("", r) for r in d.get("relates_to") or []] + \
+        [(" (suggested)", r) for r in d.get("relates_to_suggested") or []]
+    if not links:
+        return []
+    return ["**About:** " + " · ".join(f"[[{r['doc']}]]{tag} — {r['evidence']}" for tag, r in links), ""]
 
 
 def main():
@@ -225,12 +274,10 @@ def main():
         if args.only.lower() not in stem.lower() or (args.doc and stem not in args.doc):
             continue
         data = json.loads(data_file.read_text(encoding="utf-8"))
-        if data["document"].get("doc_type") == "paper":
-            continue
         pdf = data_file.with_name(data["document"]["file"])
         if not pdf.exists():
             pdf = data_file.with_name(stem + ".pdf")
-        card = data_file.with_name(stem + ".md")
+        card = card_path(data_file, data)
         vaultpath.write_text(card, render(card, data, pdf))
         n += 1
     print(f"{n} card(s) written")

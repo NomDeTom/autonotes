@@ -142,8 +142,9 @@ def links_for(f: Path, d: dict, parts: dict, matcher):
 
 
 def _card_props(f: Path, stem: str) -> dict:
+    from datasheet_vault.cards import card_path
     from datasheet_vault.sidecars import read_frontmatter
-    return read_frontmatter(f.with_name(stem + ".md"))
+    return read_frontmatter(card_path(f, _read_json(f) or {}))
 
 
 def link(root: Path) -> list:
