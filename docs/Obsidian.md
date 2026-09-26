@@ -1,6 +1,6 @@
 # In Obsidian
 
-**Cards.** `dsvault cards` owns the frontmatter keys it generates (`part`, `manufacturer`, `product_type`, `topology`, `vin_min` … `confidence_*`, `contested`, `verified_params`, `is_buck`, `converts_voltage`, `lcsc`, …) and the body above `## Notes`. Everything else — `category`, `verified`, `tags`, `aliases`, anything you add, and all of `## Notes` — is yours and survives every regeneration. A paper's card is `<slug>.card.md` beside its PDF; its reading note `Papers/<slug>.md` is never regenerated.
+**Cards.** `dsvault cards` owns the frontmatter keys it generates (`part`, `manufacturer`, `product_type`, `topology`, `vin_min` … `confidence_*`, `contested`, `verified_params`, `is_buck`, `converts_voltage`, `lcsc`, …) and the body above `## Notes`. Everything else — `category`, `verified`, `tags`, `aliases`, anything you add, and all of `## Notes` — is yours and survives every regeneration. A paper's card is `Papers/attachments/<slug>.md`; its reading is under `## Notes`, like any card's notes.
 
 **Views.** `views/*.base` are Obsidian Bases views (Obsidian 1.9+, core plugin): Library, Needs review (low / flagged / verified), Power, LoRa, Papers, Related documents. They filter on card properties, so they work whether Obsidian opens the whole vault or `AutoNotes/` alone. Embed one in a summary page with `![[LoRa.base]]`; Dataview queries work too.
 

@@ -65,6 +65,7 @@ Every stage is also a command, safe to re-run (`dsvault <command> --help` for it
 | `dsvault db` | rebuild `autonotes.sqlite` |
 | `dsvault verify [--min-registers N]` | the gate: exits non-zero on any failure |
 | `dsvault papers inventory / extract / outline / skeleton / render` | research papers: metadata, text, outline, a skeleton reading note, page images |
+| `dsvault papers merge-notes [--apply / --undo J]` | move older separate reading notes under the paper's card ([Document types](Document-types.md)) |
 | `dsvault trm index / toc / find / regs / pins` | page-indexed search in long reference manuals |
 | `dsvault migrate plan / apply / undo` | move a folder-per-category vault to the Library layout |
 | `dsvault enrich FILE… / --list` | store vendor tables and apply them / list the adapters ([Enrichment](Enrichment.md)) |

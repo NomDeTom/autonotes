@@ -9,7 +9,6 @@ views:
       - title
       - authors
       - year
-      - note
       - related
     sort:
       - property: year

@@ -13,9 +13,8 @@ regeneration never loses anything a person wrote:
   yours       every other frontmatter key (category, tags, aliases, description, …)
               and everything from the `## Notes` heading down
 
-A paper's card is `<slug>.card.md` beside its PDF in Papers/attachments/: `<slug>.md` is the
-person's reading note in Papers/, and file names are unique in the vault. The card carries the
-paper's metadata and links; the note is never touched.
+A paper's card is `<slug>.md` beside its PDF in Papers/attachments/, like any other document's:
+the paper's metadata and links above `## Notes`, the person's reading below it.
 """
 import argparse
 import json
@@ -76,7 +75,7 @@ def yaml_value(v):
 def split_card(text: str):
     """-> (frontmatter lines as {key: raw line block}, key order, notes section text)."""
     fm, order, body = {}, [], text
-    m = re.match(r"---\n(.*?)\n---\n?", text, re.S)
+    m = re.match(r"---\n((?:.*?\n)??)---(?:\n|$)", text, re.S)     # may be empty: "---\n---"
     if m:
         body = text[m.end():]
         key = None
@@ -192,8 +191,9 @@ def _n(v):
     return "—" if v is None else f"{v:g}"
 
 
-def render(card: Path, data: dict, pdf: Path) -> str:
-    old = card.read_text(encoding="utf-8") if card.exists() else ""
+def render(card: Path, data: dict, pdf: Path, old: str | None = None) -> str:
+    if old is None:
+        old = card.read_text(encoding="utf-8") if card.exists() else ""
     fm, order, notes = split_card(old)
     paper = data["document"].get("doc_type") == "paper"
     props = paper_properties(data, pdf) if paper else properties(data, pdf)
@@ -214,25 +214,21 @@ def render(card: Path, data: dict, pdf: Path) -> str:
 
 
 PAPER_OWNED = ["doc_type", "title", "authors", "year", "venue", "doi", "arxiv", "pages",
-               "pdf", "text", "note", "related", "related_suggested", "generated"]
+               "pdf", "text", "related", "related_suggested", "generated"]
 
 
-def card_path(data_file: Path, data: dict) -> Path:
-    stem = data_file.name[: -len(".data.json")]
-    suffix = ".card.md" if data.get("document", {}).get("doc_type") == "paper" else ".md"
-    return data_file.with_name(stem + suffix)
+def card_path(data_file: Path, data: dict | None = None) -> Path:
+    return data_file.with_name(data_file.name[: -len(".data.json")] + ".md")
 
 
 def paper_properties(data: dict, pdf: Path) -> dict:
     d, meta = data["document"], data["document"].get("paper") or {}
     ids = d.get("ids") or {}
-    note = pdf.parent.parent / f"{pdf.stem}.md" if pdf.parent.name == "attachments" else None
     return {
         "doc_type": "paper", "title": meta.get("title") or d.get("title"),
         "authors": meta.get("authors"), "year": meta.get("year"), "venue": meta.get("venue"),
         "doi": ids.get("doi") or meta.get("doi"), "arxiv": ids.get("arxiv") or meta.get("arxiv"),
         "pages": d.get("pages"), "pdf": f"[[{pdf.name}]]", "text": f"[[{pdf.stem}.text.md]]",
-        "note": f"[[{pdf.stem}]]" if note and note.exists() else None,
         "related": [f"[[{r['doc']}]]" for r in d.get("relates_to") or []],
         "related_suggested": [f"[[{r['doc']}]]" for r in d.get("relates_to_suggested") or []],
         "generated": data.get("extraction", {}).get("generated"),
@@ -245,10 +241,10 @@ def paper_body(data: dict, pdf: Path, props: dict) -> str:
     if who:
         lines += [who, ""]
     lines += [f"**PDF:** [[{pdf.name}]] · **Full text:** [[{pdf.stem}.text.md|text]] · "
-              + (f"**Reading note:** [[{pdf.stem}]]" if props["note"] else "**Reading note:** none yet"), ""]
+              f"**Data:** `{pdf.stem}.data.json`", ""]
     lines += _about(data["document"])
     lines += ["> [!note] Generated", "> Everything above **Notes** is rewritten by `dsvault cards`. "
-              "The reading belongs in the note; write below, or add your own properties. To correct "
+              "The reading goes under Notes, which is yours; add your own properties too. To correct "
               "a link, add `related_confirmed` / `related_rejected`.", ""]
     return "\n".join(lines)
 
@@ -278,6 +274,11 @@ def main():
         if not pdf.exists():
             pdf = data_file.with_name(stem + ".pdf")
         card = card_path(data_file, data)
+        legacy = root / "Papers" / card.name
+        if data["document"].get("doc_type") == "paper" and legacy.exists() and legacy != card:
+            print(f"skipped {stem}: its reading is still the separate note {legacy.relative_to(root)}; "
+                  "run `dsvault papers merge-notes`")
+            continue
         vaultpath.write_text(card, render(card, data, pdf))
         n += 1
     print(f"{n} card(s) written")

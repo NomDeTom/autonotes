@@ -11,7 +11,7 @@ Every document has a `doc_type`. It decides which parts of `.data.json` are fill
 | `errata` | ✓ | | | | |
 | `paper` | ✓ | | | | `document.paper`: title, authors, year, venue, DOI / arXiv, abstract, outline |
 
-Every type gets the full-text sidecar and a card. A paper's card is `Papers/attachments/<slug>.card.md`: `Papers/<slug>.md` is the reading note, and file names are unique in a vault. Every type except `datasheet` is linked to the parts it concerns (see [Linking](Linking.md)).
+Every type gets the full-text sidecar and a card, `<name>.md` beside the PDF. For a paper that is `Papers/attachments/<slug>.md`. Every type except `datasheet` is linked to the parts it concerns (see [Linking](Linking.md)).
 
 ## Detection
 
@@ -33,4 +33,6 @@ A paper goes to `Papers/attachments/<slug>.pdf`, not `Library/`. The slug, `<fir
 
 - Docling is not available: the slug is still proposed, from plain text, for a person to check;
 - no author or year is found, for example in an anonymised submission;
-- the slug is taken. Filing writes `Papers/<slug>.md`, a reading note with the title, authors, venue, identifier, original file name, abstract and outline filled in. The reading itself is left to a person. The card, rewritten on every run, carries the title, authors, year, venue, DOI / arXiv id, a link to the note and the paper's `related` parts; the note is never written to after filing. The `Papers` view (`Views/Papers.base`) lists the cards.
+- the slug is taken. Like every card, a paper's has a generated part (title, authors, year, venue, DOI / arXiv id, related parts) and `## Notes`, which is the reading and belongs to a person. Filing starts the Notes as a skeleton: `Read on`, `Relevance`, the abstract as published, empty `What it claims` and `Numbers and models worth lifting` sections, and the outline. The `Papers` view (`Views/Papers.base`) lists the papers.
+
+**Older vaults** kept the reading as a separate note, `Papers/<slug>.md`, which has the same name as the card. `dsvault papers merge-notes` lists them; `--apply` moves each note's text under the card's `## Notes`, with its headings one level down and its title line dropped, since the card has the title. It keeps a backup and a journal in `~/.local/state/datasheet-vault/`, and `--undo JOURNAL` restores the notes. Every `[[<slug>]]` link keeps working. Until a vault is merged, `dsvault cards` skips those papers and `dsvault verify` reports them.

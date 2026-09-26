@@ -6,7 +6,7 @@ verify_library.py — check the vault's sidecars and cards; non-zero exit on any
     python verify_library.py --min-registers 415      # fail if the register total drops below
 
 Failures:
-  * a PDF without its `.text.md`, `.data.json` or card (`<doc>.md`; a paper's is `<slug>.card.md`)
+  * a PDF without its `.text.md`, `.data.json` or card (`<doc>.md` beside the PDF)
   * a `.text.md` whose page markers don't match the PDF's page count
   * a `.data.json` with the wrong schema, a confidence outside high/medium/low/none, a value
     with no page and no external file behind it (verified values excepted: a person is their
@@ -66,7 +66,9 @@ def main():
         if data.get("schema") != "autonotes.data/2":
             add("wrong schema", name)
         if not card_path(data_f, data).exists():
-            add("missing card", name)
+            legacy = root / "Papers" / (pdf.stem + ".md")
+            add("paper note not merged (dsvault papers merge-notes)" if legacy.exists()
+                else "missing card", name)
         if text.exists():
             marks = len(re.findall(r"^=== PAGE \d+ ===$", text.read_text(encoding="utf-8"), re.M))
             if marks != data["document"].get("pages"):

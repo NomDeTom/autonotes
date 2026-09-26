@@ -320,7 +320,9 @@ def _plan_paper(vault, src, row, why, planned_names):
                    reason=f"paper ({why}); slug {slug} read without Docling ({docling}) — "
                           "check it, then set folder to empty")
         return row
-    taken = slug and ((vault / "Papers" / f"{slug}.md").exists() or (slug.lower() in planned_names))
+    taken = slug and (any((vault / "Papers" / d / f"{slug}{x}").exists()
+                          for d in ("", "attachments") for x in (".md", ".pdf"))
+                      or slug.lower() in planned_names)
     if not slug or taken:
         row.update(action="?", folder="?", name=f"{slug or 'SLUG'}.pdf",
                    reason=f"paper ({why}); " + (f"slug {slug} is taken" if taken else slug_why)
@@ -418,8 +420,6 @@ def cmd_apply(args):
         write_text(journal_path, json.dumps(journal, indent=1))   # after every op: crash-safe
         print(f"  {op:4} {src.name} -> {dst.relative_to(vault)}")
         card = dst.with_name(dst.stem + ".md")
-        if is_library(vault) and r["action"] == "file" and r.get("doc_type") == "paper":
-            card = vault / "Papers" / (dst.stem + ".md")
         if is_library(vault) and r["action"] == "file" and not card.exists():
             write_text(card, _starter(r, dst, src))
             journal["ops"].append({"op": "create", "to": str(card), "sha256": sha256(card)})
@@ -429,12 +429,14 @@ def cmd_apply(args):
 
 
 def _starter(r, dst, src) -> str:
-    """A paper's reading note (metadata filled, the reading left to a person), or a starter card
-    that cards.py completes: everything except `category`, overrides and `## Notes`."""
+    """A starter card that cards.py completes: everything except `category`, overrides and
+    `## Notes`. A paper's Notes start as a reading skeleton (abstract, outline), the reading left
+    to a person."""
+    props = [f"category: {json.dumps(r['folder'])}", f"original_name: {json.dumps(src.name)}"]
     if r.get("doc_type") == "paper":
         from datasheet_vault.extractor import paper_source
-        return paper_source.skeleton(paper_source.read(dst), dst.name, src.name)
-    props = [f"category: {json.dumps(r['folder'])}", f"original_name: {json.dumps(src.name)}"]
+        notes = paper_source.reading_skeleton(paper_source.read(dst))
+        return "---\n" + "\n".join(props[1:]) + "\n---\n\n## Notes\n\n" + notes
     kind = r.get("doc_type")
     if kind and kind != r.get("detected") and kind in doctypes.PROFILES:
         props.append(f"doc_type_override: {json.dumps(kind)}")      # the reviewer changed it

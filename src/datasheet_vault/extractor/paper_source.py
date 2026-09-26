@@ -274,6 +274,18 @@ def slug(md: dict):
     return f"{surname}-{year_}-{'-'.join(words[:3])}", "from the title page"
 
 
+def reading_skeleton(paper: Paper) -> str:
+    """The person's half of a paper's card, under `## Notes`: what the paper says of itself, and
+    empty sections for the reading (the metadata is in the generated half)."""
+    md = metadata(paper)
+    lines = ["**Read on:** —", "**Relevance:** —", "", "### Abstract (as published)", "",
+             md["abstract"] or "—", "", "### What it claims", "", "### Numbers and models worth lifting",
+             "", "### Outline", ""]
+    lines += [f"- {o['label'] + '. ' if o['label'] else ''}{o['title']} (p{o['page']})"
+              for o in md["outline"]]
+    return "\n".join(lines) + "\n"
+
+
 def skeleton(paper: Paper, pdf_name: str, original_name: str | None = None) -> str:
     """A reading note with the metadata filled in and the reading left to a person."""
     md = metadata(paper)

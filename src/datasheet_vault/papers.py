@@ -7,6 +7,9 @@
     papers.py outline   PDF                 section headings with page numbers
     papers.py skeleton  PDF [-o note.md]    note header + abstract + outline, ready for the reading pass
     papers.py render    PDF PAGE [-o png]   rasterise one page (equations, figures, scans)
+    papers.py merge-notes [--apply | --undo JOURNAL]
+                                            move separate reading notes (Papers/<slug>.md) under
+                                            `## Notes` of the paper's card (Papers/attachments/<slug>.md)
 
 The sibling of trm.py for two-column journal PDFs. It writes the same `=== PAGE n ===` markers
 to the same cache path, so `trm.py find <pdf> PATTERN` works on a paper once it is extracted.
@@ -80,6 +83,82 @@ def cmd_render(a):
     print(out)
 
 
+def legacy_notes(root: Path):
+    """(note, card, data file) for every paper whose reading is still a separate note."""
+    out = []
+    for data_file in sorted((root / "Papers").glob("**/*.data.json")):
+        stem = data_file.name[: -len(".data.json")]
+        note, card = root / "Papers" / f"{stem}.md", data_file.with_name(stem + ".md")
+        if note.exists() and note.resolve() != card.resolve():
+            out.append((note, card, data_file))
+    return out
+
+
+def _as_notes(text: str) -> str:
+    """A note's text as the Notes section of a card: its own H1 goes (the card has the title),
+    headings move one level down so they sit under `## Notes`."""
+    lines = text.splitlines()
+    if lines and lines[0].startswith("# "):
+        lines = lines[1:]
+    lines = [("#" + ln) if re.match(r"#{1,5} ", ln) else ln for ln in lines]
+    return "## Notes\n\n" + "\n".join(lines).strip() + "\n"
+
+
+def _check_kept(note: str, card: str, path: Path):
+    """Every non-heading line of the note must be in the card's Notes, or nothing is written."""
+    notes = card[card.find("\n## Notes"):]
+    lost = [ln for ln in note.splitlines()[1:] if ln.strip() and not ln.startswith("#")
+            and ln not in notes]
+    if lost:
+        sys.exit(f"{path.name}: {len(lost)} line(s) would not survive the merge, nothing written "
+                 f"for it — first: {lost[0][:80]!r}")
+
+
+def cmd_merge_notes(a):
+    import json
+    import shutil
+    import time
+    from datasheet_vault import cards, vaultpath
+    root = vaultpath.root_of(vaultpath.find_vault(a.vault))
+    state = Path.home() / ".local" / "state" / "datasheet-vault"
+    if a.undo:
+        journal = json.loads(Path(a.undo).read_text(encoding="utf-8"))
+        for e in journal["moves"]:
+            shutil.copy2(e["backup"], e["note"])
+            Path(e["card"]).unlink(missing_ok=True)
+            print(f"  restored {Path(e['note']).relative_to(root)}; removed its card")
+        print("run `dsvault cards` only after merging again: the card and the note share a name")
+        return
+    todo = legacy_notes(root)
+    for note, card, _ in todo:
+        print(f"  {note.relative_to(root)}  ->  {card.relative_to(root)} (under ## Notes)")
+    if not todo:
+        print("nothing to merge")
+        return
+    if not a.apply:
+        print(f"{len(todo)} note(s); run again with --apply (a journal and backups make it undoable)")
+        return
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = state / f"merge-notes-{stamp}"
+    backup.mkdir(parents=True)
+    journal = {"vault": str(root), "moves": []}
+    for note, card, data_file in todo:
+        data = json.loads(data_file.read_text(encoding="utf-8"))
+        pdf = data_file.with_name(data["document"]["file"])
+        saved = backup / note.name
+        shutil.copy2(note, saved)
+        old = card.with_name(card.stem + ".card.md")          # a 0.2.0-dev generated card: no person text
+        old.unlink(missing_ok=True)
+        text = cards.render(card, data, pdf, old=_as_notes(note.read_text(encoding="utf-8")))
+        _check_kept(note.read_text(encoding="utf-8"), text, note)
+        vaultpath.write_text(card, text)
+        note.unlink()
+        journal["moves"].append({"note": str(note), "card": str(card), "backup": str(saved)})
+        vaultpath.write_text(backup / "journal.json", json.dumps(journal, indent=1))
+        print(f"  merged {note.name}")
+    print(f"journal: {backup / 'journal.json'}  (undo: dsvault papers merge-notes --undo it)")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -87,6 +166,7 @@ def main():
     s = sub.add_parser("extract"); s.add_argument("paths", nargs="*"); s.add_argument("-o", "--out"); s.set_defaults(f=cmd_extract)
     s = sub.add_parser("outline"); s.add_argument("pdf"); s.set_defaults(f=cmd_outline)
     s = sub.add_parser("skeleton"); s.add_argument("pdf"); s.add_argument("-o", "--out"); s.set_defaults(f=cmd_skeleton)
+    s = sub.add_parser("merge-notes"); s.add_argument("--vault"); s.add_argument("--apply", action="store_true"); s.add_argument("--undo"); s.set_defaults(f=cmd_merge_notes)
     s = sub.add_parser("render"); s.add_argument("pdf"); s.add_argument("page", type=int); s.add_argument("-o", "--out"); s.add_argument("--dpi", type=int, default=150); s.set_defaults(f=cmd_render)
     a = ap.parse_args()
     a.f(a)
