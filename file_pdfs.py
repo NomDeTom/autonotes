@@ -117,7 +117,7 @@ def text_fingerprint(pdf: Path, digest: str, cache: dict):
             pages = [" ".join((p.extract_text() or "").split()) for p in PdfReader(str(pdf)).pages]
         except Exception:
             pages = []
-        cache[digest] = hashlib.sha256("\f".join(pages).encode()).hexdigest() \
+        cache[digest] = hashlib.sha256("\f".join(pages).encode("utf-8", "surrogatepass")).hexdigest() \
             if sum(map(len, pages)) >= 500 else None
     return cache[digest]
 
@@ -199,6 +199,12 @@ def rule_folder(rules, name: str, text: str):
 def is_library(vault: Path) -> bool:
     """The one-folder-per-document layout (see migrate_layout.py): AutoNotes/Library/<doc>/."""
     return (vault / "Library").is_dir()
+
+
+def filed_folder(vault: Path, stem: str):
+    """The Library/ folder already holding `stem`, matched ignoring case (the vault syncs to Windows)."""
+    key = stem.casefold()
+    return next((d for d in (vault / "Library").iterdir() if d.is_dir() and d.name.casefold() == key), None)
 
 
 def card_category(pdf: Path) -> str:
@@ -326,6 +332,12 @@ def cmd_plan(args):
                 else:
                     row["name"] = "DUPLICATE - " + name
                     row["reason"] += f"; not newer than filed {old.name}"
+        held = library and row["action"] == "file" and filed_folder(vault, Path(name).stem)
+        if held:
+            # same name, no version to compare, different bytes and text (e.g. a re-download whose
+            # package addendum was regenerated): a person decides, rather than `apply` refusing the plan
+            row["action"], row["folder"] = "?", "?"
+            row["reason"] += f"; {held.name} is already filed and this is not identical"
         key = (row["folder"], row["name"].lower())
         if key in planned_names:
             row["name"] = f"{Path(row['name']).stem}_{digest[:6]}.pdf"
@@ -414,8 +426,9 @@ def cmd_apply(args):
             problems += [f"{src.name}: {p}" for p in
                          rename_problems(root_of(vault), src.parent.name, dst.parent.name)]
         targets.add(path_key(dst))
-        if is_library(vault) and r["action"] == "file" and dst.parent.exists():
-            problems.append(f"{src.name}: document folder already exists: {dst.parent.name}")
+        held = is_library(vault) and r["action"] == "file" and filed_folder(vault, dst.parent.name)
+        if held:
+            problems.append(f"{src.name}: document folder already exists: {held.name}")
         if not is_library(vault) and r["action"] == "file" and not (vault / r["folder"]).is_dir() \
                 and not args.mkdir:
             problems.append(f"{src.name}: folder {r['folder']} does not exist (use --mkdir)")

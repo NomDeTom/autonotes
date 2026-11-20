@@ -305,6 +305,8 @@ def one_pass(root: Path, inbox: Path, args, log):
     for r in rows:
         src = Path(r["source"])
         if r["action"] == "file":
+            if src.exists() and not args.dry_run:
+                continue                              # refused plan: nothing moved, nothing to report or extract
             dst = root / "Library" / Path(r["name"]).stem / r["name"]
             filed.append(dst)
             cat = f", category `{r['folder']}`" if r["folder"] else ", no category yet"
