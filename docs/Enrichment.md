@@ -1,6 +1,6 @@
 # Enrichment: vendor tables
 
-Drop vendor parametric-selector exports into `Import files/`, or run `dsvault enrich FILE…`. A recognised table is stored in the first `[enrichment] folders` entry (`Parametrics/` by default) and applied at once to the documents whose part numbers it lists. A refreshed export with the same file name replaces the stored one; the old one moves to `Parametrics/0archive/`, named with its export date. A byte-identical copy is renamed `DUPLICATE - <name>`, and a table no adapter recognises is left as `REVIEW - <name>`. Tables placed in the folder by hand are read too.
+Drop vendor parametric-selector exports into `Import files/`, or run `autonotes enrich FILE…`. A recognised table is stored in the first `[enrichment] folders` entry (`Parametrics/` by default) and applied at once to the documents whose part numbers it lists. A refreshed export with the same file name replaces the stored one; the old one moves to `Parametrics/0archive/`, named with its export date. A byte-identical copy is renamed `DUPLICATE - <name>`, and a table no adapter recognises is left as `REVIEW - <name>`. Tables placed in the folder by hand are read too.
 
 Today there is one adapter, **TI's parametric selector** (`.xlsx` as downloaded; TI's stylesheet defeats openpyxl, so the sheet XML is read directly — `xlsx_to_csv.py`). Columns are matched by header name, never by position; every column is kept, mapped or not.
 
@@ -12,14 +12,14 @@ A matching document (by part number) gets the whole export row under `enrichment
 | selector-only derated figure | TPS55288 Vout max 21.26; the datasheet says 22 | both, different meanings |
 | bad extraction | TPS54202 read as Vout 0.1–7 V; TI says 0.6–26 | the export |
 
-`ti_overrides.json` holds vetted corrections (part → field → value, with `why` and `checked`), applied after the export so a refreshed export cannot reinstate a known-bad value. `dsvault verify` checks that every enriched value still matches the export file it cites.
+`ti_overrides.json` holds vetted corrections (part → field → value, with `why` and `checked`), applied after the export so a refreshed export cannot reinstate a known-bad value. `autonotes verify` checks that every enriched value still matches the export file it cites.
 
 ## Adapters
 
-`dsvault enrich --list` shows the adapters installed. A package adds one under the `datasheet_vault.enrichment` entry-point group:
+`autonotes enrich --list` shows the adapters installed. A package adds one under the `autonotes.enrichment` entry-point group:
 
 ```toml
-[project.entry-points."datasheet_vault.enrichment"]
+[project.entry-points."autonotes.enrichment"]
 acme = "acme_tables:AcmeSelector"
 ```
 

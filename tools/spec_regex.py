@@ -4,7 +4,7 @@ from pathlib import Path
 import pdfplumber
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))   # a checkout, uninstalled
-from datasheet_vault.extractor.device_info import _SPEC_RES, _parse_bullets, _norm_val
+from autonotes.extractor.device_info import _SPEC_RES, _parse_bullets, _norm_val
 
 pdf_path = sys.argv[1]
 

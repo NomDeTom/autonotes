@@ -34,7 +34,7 @@ from pathlib import Path
 import pdfplumber
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from datasheet_vault import config  # noqa: E402
+from autonotes import config  # noqa: E402
 
 HERE = Path(__file__).resolve().parent.parent
 OUT = config.cache_dir() / "docling"

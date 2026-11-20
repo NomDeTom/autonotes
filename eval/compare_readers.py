@@ -27,12 +27,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / "src"))   # run from a checkout without installing
-from datasheet_vault import config  # noqa: E402
-from datasheet_vault import vaultpath                                              # noqa: E402
-from datasheet_vault.enrichment import load_exports, match, export_values, norm  # noqa: E402
-from datasheet_vault.extractor import docling_device_info, docling_prose, docling_registers  # noqa: E402
-from datasheet_vault.extractor.docling_tables import extract as docling_rows   # noqa: E402
-from datasheet_vault.fuse import value_of                                       # noqa: E402
+from autonotes import config  # noqa: E402
+from autonotes import vaultpath                                              # noqa: E402
+from autonotes.enrichment import load_exports, match, export_values, norm  # noqa: E402
+from autonotes.extractor import docling_device_info, docling_prose, docling_registers  # noqa: E402
+from autonotes.extractor.docling_tables import extract as docling_rows   # noqa: E402
+from autonotes.fuse import value_of                                       # noqa: E402
 
 OUT = config.cache_dir()
 

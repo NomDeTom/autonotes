@@ -1,4 +1,4 @@
-# datasheet-vault — documentation
+# autonotes — documentation
 
 What the project is and how to install it: the repository [README](../README.md).
 

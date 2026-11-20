@@ -1,4 +1,4 @@
-# datasheet-vault
+# autonotes
 
 Turns electronics PDFs — datasheets, application notes, user manuals, errata, research papers — into a searchable, queryable reference library inside an [Obsidian](https://obsidian.md) vault.
 
@@ -23,20 +23,19 @@ A tool someone else can download, point at an Obsidian vault, and leave running:
 - **Hooks for live data.** Places where outside scripts can supply things that change — prices and stock from JLC or LCSC — keyed by the part numbers the library already holds.
 - **Evidence, not answers.** Every value keeps the page it came from and every reading behind it; agreement between independent sources is corroboration, and only a person can mark a value verified.
 
-**Where it stands:** in daily use on one library (~230 documents): the pipeline, the `dsvault` command, ingest automation (systemd), Docling / OCR reading, the enrichment inbox (TI selector exports; adapters are plugins), document types with links to the parts they concern, the papers route, and the Obsidian side. The price hook and a cross-platform watcher are planned; see [Roadmap](docs/Roadmap.md).
+**Where it stands:** in daily use on one library (~290 documents): the pipeline, the `autonotes` command, ingest automation (systemd), Docling / OCR reading, the enrichment inbox (TI selector exports; adapters are plugins), document types with links to the parts they concern, the papers route, and the Obsidian side. The price hook and a cross-platform watcher are planned; see [Roadmap](docs/Roadmap.md).
 
 ## Install
 
-Python 3.11+. Not on PyPI yet; install from a checkout:
+Python 3.11+.
 
 ```bash
-python -m venv .venv
-.venv/bin/pip install -e .                  # light readers only: pypdf text, pdfplumber tables
-.venv/bin/pip install -e '.[docling]'       # + Docling (~2 GB with models) — recommended
-.venv/bin/pip install -e '.[docling,ocr]'   # + RapidOCR, for PDFs without a text layer
+pipx install autonotes                  # light readers only: pypdf text, pdfplumber tables
+pipx install 'autonotes[docling]'       # + Docling (~2 GB with models) — recommended
+pipx install 'autonotes[docling,ocr]'   # + RapidOCR, for PDFs without a text layer
 ```
 
-This installs the `dsvault` command. On a CPU-only machine, install torch from the CPU index first, or pip fetches the GPU wheels: `pip install --index-url https://download.pytorch.org/whl/cpu torch`.
+`pip install` into a venv works the same way. This installs the `autonotes` command. From a checkout: `pip install -e '.[test]'`, then `pytest` runs the test suite on synthetic PDFs. On a CPU-only machine, install torch from the CPU index first, or pip fetches the GPU wheels: `pip install --index-url https://download.pytorch.org/whl/cpu torch`.
 
 **Docling in its own venv** (keeps the ~2 GB dependency tree apart): install `docling` there, and name its interpreter as `docling_python` in the machine config (below) or `DOCLING_PYTHON`. Docling steps then run under it. For OCR in that venv, install `rapidocr` with `--no-deps` plus `onnxruntime` and `opencv-python-headless`: RapidOCR's default OpenCV is the GUI build, which needs libGL.
 
@@ -49,10 +48,10 @@ The first Docling run downloads ~500 MB of layout and table models to `~/.cache/
 ## Quick start
 
 ```bash
-dsvault init ~/Notes/AutoNotes --set-default   # Library/, Import files/, Parametrics/, Views/, settings
-dsvault doctor                                 # which readers are installed, and what's missing
+autonotes init ~/Notes/AutoNotes --set-default   # Library/, Import files/, Parametrics/, Views/, settings
+autonotes doctor                                 # which readers are installed, and what's missing
 cp ~/Downloads/*.pdf ~/Notes/AutoNotes/"Import files"/
-dsvault ingest                                 # file, read, write sidecars and cards
+autonotes ingest                                 # file, read, write sidecars and cards
 ```
 
 Open the folder in Obsidian (or add it to an existing vault). Settings: [Configuration](docs/Configuration.md).

@@ -29,7 +29,7 @@ sys.path.insert(0, str(HERE.parent / "src"))
 import pdfplumber  # noqa: E402
 
 import table_audit as ta  # noqa: E402
-from datasheet_vault import config  # noqa: E402
+from autonotes import config  # noqa: E402
 
 VARIANTS = {
     "base": None,
@@ -73,7 +73,7 @@ def score_pdfplumber(pdf, page, box, layer):
 
 
 def convert(pdf, page, variant, log):
-    cmd = [sys.executable, "-m", "datasheet_vault.docling_extract", str(pdf), "--pages", f"{page}-{page}",
+    cmd = [sys.executable, "-m", "autonotes.docling_extract", str(pdf), "--pages", f"{page}-{page}",
            "--chunk", "1", "--cache-tag", f"exp-{variant}", "--chunks-per-process", "0"]
     if VARIANTS[variant]:
         cmd += ["--variant", json.dumps(VARIANTS[variant])]

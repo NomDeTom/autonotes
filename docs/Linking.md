@@ -1,6 +1,6 @@
 # Linking documents to parts
 
-`dsvault link` (part of `dsvault rebuild` and every ingest pass) links application notes, manuals, errata and papers to the datasheets in the library.
+`autonotes link` (part of `autonotes rebuild` and every ingest pass) links application notes, manuals, errata and papers to the datasheets in the library.
 
 **Targets:** every datasheet's part numbers: `document.parts`, the card's `part`, and the part at the start of its file name. A part number has at least 4 characters, including a letter and a digit.
 

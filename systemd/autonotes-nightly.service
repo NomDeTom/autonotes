@@ -5,7 +5,7 @@ Description=AutoNotes: deferred Docling extraction and a full library check
 Type=oneshot
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=%h/.config/autonotes/ingest.env
-ExecStart=@DSVAULT@ ingest --nightly
+ExecStart=@AUTONOTES@ ingest --nightly
 Nice=15
 IOSchedulingClass=idle
 TimeoutStartSec=12h

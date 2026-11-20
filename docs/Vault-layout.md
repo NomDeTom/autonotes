@@ -14,13 +14,13 @@ AutoNotes/
 ├── Topics/                     your summary / comparison pages, with embedded queries
 ├── Parametrics/                vendor parametric exports used for enrichment (.xlsx / .csv)
 ├── Views/                      Obsidian Bases views (templates ship with the package)
-├── datasheet-vault.toml        settings that travel with the vault (see Configuration)
+├── autonotes.toml        settings that travel with the vault (see Configuration)
 ├── Import log.md               what each ingest pass did
 └── autonotes.sqlite            derived; gitignore it
 ```
 
-How the vault is found, and what goes in `datasheet-vault.toml`: [Configuration](Configuration.md). The older folder-per-category layout (`AutoNotes/Reference Material/`) is still recognised, for migration.
+How the vault is found, and what goes in `autonotes.toml`: [Configuration](Configuration.md). The older folder-per-category layout (`AutoNotes/Reference Material/`) is still recognised, for migration.
 
-**A new vault:** `dsvault init PATH`.
+**A new vault:** `autonotes init PATH`.
 
 **An existing folder-per-category vault** (`Reference Material/<Category>/attachments/`): see [Migration](Migration.md).

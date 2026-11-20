@@ -37,12 +37,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / "src"))   # run from a checkout without installing
-from datasheet_vault import config  # noqa: E402
-from datasheet_vault import vaultpath                                                    # noqa: E402
-from datasheet_vault.extractor import docling_registers                             # noqa: E402
-from datasheet_vault.extractor.docling_prose import run_together                    # noqa: E402
-from datasheet_vault.extractor.docling_tables import extract as docling_rows, norm_unit  # noqa: E402
-from datasheet_vault.sidecars import _tokens, docling_page_extras                   # noqa: E402
+from autonotes import config  # noqa: E402
+from autonotes import vaultpath                                                    # noqa: E402
+from autonotes.extractor import docling_registers                             # noqa: E402
+from autonotes.extractor.docling_prose import run_together                    # noqa: E402
+from autonotes.extractor.docling_tables import extract as docling_rows, norm_unit  # noqa: E402
+from autonotes.sidecars import _tokens, docling_page_extras                   # noqa: E402
 
 OUT = config.cache_dir()
 BENCH = Path(__file__).resolve().parent / "benchmark.json"
@@ -77,7 +77,7 @@ def cache_for(pdf, variant):
 def convert(pdf, spec, variant, log):
     settings, extra, _ = VARIANTS[variant]
     settings = {k: v for k, v in settings.items() if k != "table_mode"}
-    cmd = [sys.executable, "-m", "datasheet_vault.docling_extract", str(pdf), "--pages", spec,
+    cmd = [sys.executable, "-m", "autonotes.docling_extract", str(pdf), "--pages", spec,
            "--cache-tag", f"tune-{variant}", "--chunks-per-process", "0", *extra]
     if settings:
         cmd += ["--variant", json.dumps(settings)]
