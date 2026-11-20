@@ -58,8 +58,9 @@ Every stage is also a command, safe to re-run (`dsvault <command> --help` for it
 | `dsvault file plan <files/dirs> -o plan.tsv` | propose filing: identity by sha256, clean names, newer versions, category; writes an editable plan, touches nothing |
 | `dsvault file apply plan.tsv [--skip-undecided]` | execute a reviewed plan; refuses if anything changed since; journals every move |
 | `dsvault file undo journal.json` / `check` | reverse a filing / audit the vault's names and links |
+| `dsvault file rename` | apply pending `fix: name = …` / `superseded_by = …` renames now |
 | `dsvault extract PDF… [--ocr] [--pages A-B]` | Docling conversion in 20-page chunks, resumable, cached by content hash in `<cache>/docling/<sha>` (`--ocr`: separate cache) |
-| `dsvault sidecars [--pdf PDF]…` | write `.text.md` + `.data.json` |
+| `dsvault sidecars [--pdf PDF]…` | write `.text.txt` + `.data.json` |
 | `dsvault link` | link app notes, manuals, errata and papers to the parts they concern ([Linking](Linking.md)) |
 | `dsvault cards [--doc NAME]…` | write the Obsidian cards |
 | `dsvault db` | rebuild `autonotes.sqlite` |

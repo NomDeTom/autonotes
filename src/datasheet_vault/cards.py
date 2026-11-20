@@ -34,7 +34,7 @@ OWNED = [
     "product_type", "topology", "converts_voltage", "steps_down",
     "is_converter", "is_charger", "is_ldo", "is_power_monitor", "is_protection", "is_load_switch",
     "is_mcu", "is_rf", "is_sensor", "is_buck", "is_boost", "is_buck_boost", "is_linear",
-    "ti_part", "lifecycle", "related", "related_suggested", "generated",
+    "ti_part", "lifecycle", "related", "related_suggested", "corrected", "generated",
 ]
 # a datasheet's card lists the documents about its part with a live query (the reverse of their
 # `related`), so it cannot go stale
@@ -55,7 +55,7 @@ views:
 ```
 """
 # Properties a person owns and cards.py never writes: category, verified (list of params checked),
-# verified_on, verified_note, lcsc (correction), original_name, tags, aliases, …
+# verified_on, verified_note, lcsc (correction), fix (see corrections.py), original_name, tags, …
 # The schema-1 cards wrote a generated boolean `verified`; that one is dropped on regeneration.
 LEGACY_OWNED = {"verified": (True, False, "true", "false")}
 
@@ -104,7 +104,7 @@ def properties(data: dict, pdf: Path) -> dict:
         "revision": d.get("revision"),
         "pages": d.get("pages"),
         "pdf": f"[[{pdf.name}]]",
-        "text": f"[[{pdf.stem}.text.md]]",
+        "text": f"[[{pdf.stem}{vaultpath.TEXT_SUFFIX}]]",
     }
     for key, lo_k, hi_k in (("vin", "vin_min", "vin_max"), ("vout", "vout_min", "vout_max"),
                             ("iout", None, "iout_max"), ("fsw", "fsw_min_khz", "fsw_max_khz")):
@@ -143,6 +143,7 @@ def properties(data: dict, pdf: Path) -> dict:
     if d.get("doc_type") != "datasheet":
         props["related"] = [f"[[{r['doc']}]]" for r in d.get("relates_to") or []]
         props["related_suggested"] = [f"[[{r['doc']}]]" for r in d.get("relates_to_suggested") or []]
+    props["corrected"] = sorted(d.get("corrections") or {})
     props["generated"] = data.get("extraction", {}).get("generated")
     return props
 
@@ -151,7 +152,7 @@ def body(data: dict, pdf: Path) -> str:
     d = data["document"]
     title = d.get("title") or ""
     lines = [f"# {pdf.stem}" + (f" — {title}" if title else ""), "",
-             f"**PDF:** [[{pdf.name}]] · **Full text:** [[{pdf.stem}.text.md|text]] · "
+             f"**PDF:** [[{pdf.name}]] · **Full text:** [[{pdf.stem}{vaultpath.TEXT_SUFFIX}|text]] · "
              f"**Data:** `{pdf.stem}.data.json`", ""]
     params = data.get("params", [])
     if params:
@@ -179,11 +180,14 @@ def body(data: dict, pdf: Path) -> str:
     lines += _about(d)
     if d.get("doc_type") == "datasheet":
         lines += [ABOUT_THIS_PART]
+    if d.get("correction_problems"):
+        lines += ["> [!warning] Not applied from `fix`"] + \
+                 [f"> - {p}" for p in d["correction_problems"]] + [""]
     lines += ["> [!note] Generated", "> Everything above **Notes** is rewritten by "
               "`dsvault cards`. Write below it, or add your own properties. To mark values you have "
               "checked against the PDF, add `verified: [vin, vout]` (and `verified_on`). To correct a "
-              "link, add `related_confirmed` / `related_rejected`; to correct the type, "
-              "`doc_type_override`.", ""]
+              "name, type or part, add a `fix` list of `field = value` entries; to correct a link, "
+              "`related_confirmed` / `related_rejected`.", ""]
     return "\n".join(lines)
 
 
@@ -228,7 +232,7 @@ def paper_properties(data: dict, pdf: Path) -> dict:
         "doc_type": "paper", "title": meta.get("title") or d.get("title"),
         "authors": meta.get("authors"), "year": meta.get("year"), "venue": meta.get("venue"),
         "doi": ids.get("doi") or meta.get("doi"), "arxiv": ids.get("arxiv") or meta.get("arxiv"),
-        "pages": d.get("pages"), "pdf": f"[[{pdf.name}]]", "text": f"[[{pdf.stem}.text.md]]",
+        "pages": d.get("pages"), "pdf": f"[[{pdf.name}]]", "text": f"[[{pdf.stem}{vaultpath.TEXT_SUFFIX}]]",
         "related": [f"[[{r['doc']}]]" for r in d.get("relates_to") or []],
         "related_suggested": [f"[[{r['doc']}]]" for r in d.get("relates_to_suggested") or []],
         "generated": data.get("extraction", {}).get("generated"),
@@ -240,7 +244,7 @@ def paper_body(data: dict, pdf: Path, props: dict) -> str:
     who = ", ".join(filter(None, [props["authors"], str(props["year"] or "") or None]))
     if who:
         lines += [who, ""]
-    lines += [f"**PDF:** [[{pdf.name}]] · **Full text:** [[{pdf.stem}.text.md|text]] · "
+    lines += [f"**PDF:** [[{pdf.name}]] · **Full text:** [[{pdf.stem}{vaultpath.TEXT_SUFFIX}|text]] · "
               f"**Data:** `{pdf.stem}.data.json`", ""]
     lines += _about(data["document"])
     lines += ["> [!note] Generated", "> Everything above **Notes** is rewritten by `dsvault cards`. "

@@ -8,7 +8,7 @@ sidecars.py — write the full-text and data sidecars beside every PDF in the va
 
 For each <stem>.pdf, beside it:
 
-  <stem>.text.md    Full text for search and cross-checks. One `=== PAGE n ===` marker per page,
+  <stem>.text.txt   Full text for search and cross-checks. One `=== PAGE n ===` marker per page,
                     so `grep -n` hits convert to page numbers. Docling's Markdown (compact tables,
                     picture placeholders, no embedded images) where the Docling cache has the page;
                     pypdf text otherwise, marked. Symbol-font private-use glyphs are translated
@@ -40,7 +40,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from datasheet_vault import __version__, classify, config, doctypes
+from datasheet_vault import __version__, classify, config, corrections, doctypes
 from datasheet_vault import enrichment
 from datasheet_vault import fuse
 from datasheet_vault import vaultpath
@@ -156,7 +156,7 @@ def _has_text(md: str) -> bool:
 
 def cache_coverage(cache: Path) -> int:
     """Pages a Docling cache has converted (from its chunk names), whether or not they held text.
-    Recorded in the .text.md so a later run can tell the cache has grown since (ingest --refresh)."""
+    Recorded in the .text.txt so a later run can tell the cache has grown since (ingest --refresh)."""
     if not cache.is_dir():
         return 0
     return sum(int(f.name[6:10]) - int(f.name[1:5]) + 1 for f in cache.glob("p*-*.pages.json"))
@@ -251,19 +251,7 @@ def build_text(pdf, digest, raw_pages, dpages, today, ocr_pages=None, coverage=(
 def read_frontmatter(md: Path) -> dict:
     if not md.exists():
         return {}
-    text = md.read_text(encoding="utf-8", errors="replace")
-    m = re.match(r"---\n(.*?)\n---", text, re.S)
-    out = {}
-    for line in (m.group(1) if m else "").splitlines():
-        k, sep, v = line.partition(":")
-        if not sep or line.startswith(" "):
-            continue
-        v = v.strip()
-        try:
-            out[k.strip()] = json.loads(v)
-        except ValueError:
-            out[k.strip()] = v
-    return out
+    return corrections.parse_frontmatter(md.read_text(encoding="utf-8", errors="replace"))
 
 
 def previous(pdf: Path) -> dict:
@@ -462,7 +450,11 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
              "max": "" if r["max"] is None else str(r["max"]), "unit": r["unit"]})
     d_elec = [{"name": k, "specs": v} for k, v in d_sections.items()]
 
+    prev = previous(pdf)
     card = card_props(pdf)
+    fixes, fix_problems = corrections.read(card)
+    if fixes.get("doc_type"):                          # a `fix: doc_type = …` entry wins over the override
+        card = {**card, "doc_type_override": fixes["doc_type"]}
     # Docling's page 1 and pypdf's can differ (reading order, spacing): the first specific
     # answer wins, so filing (pypdf) and sidecars agree
     kind, kind_why = doc_type(pdf, page1 or "", card)
@@ -470,7 +462,6 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
         kind, kind_why = doc_type(pdf, doctypes.first_text_page(raw_pages.get(i, "") for i in (1, 2, 3)),
                                   card)
     prof = doctypes.profile(kind)
-    prev = previous(pdf)
     prev_doc = prev.get("document", {})
     original_name = card.get("original_name") or prev_doc.get("original_name") or pdf.name
     params = []
@@ -527,6 +518,10 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
         curated)
     if kind != "datasheet":
         klass["product_type"], klass["classified_by"] = kind.replace("_", "-"), "doc-type"
+    corrections.apply(klass, fixes)                    # after the doc-type rule: the card wins
+    klass["correction_problems"] = fix_problems
+    if fix_problems:
+        flags.append("fix_rejected")
     if not klass["converts_voltage"]:
         # Vin/Vout/Iout/fsw describe a conversion. For an MCU, radio or sensor, page-1 guesses at
         # them are noise (SX1261: "Vin 4-4 V", "fsw 960000 kHz" — its RF band). Keep only what a
@@ -746,7 +741,8 @@ def main():
         tot_side += side
         ratios.append((side / size, pdf.name))
         if not args.report:
-            vaultpath.write_text(pdf.with_name(pdf.stem + ".text.md"), text)
+            vaultpath.write_text(pdf.with_name(pdf.stem + vaultpath.TEXT_SUFFIX), text)
+            pdf.with_name(pdf.stem + vaultpath.LEGACY_TEXT_SUFFIX).unlink(missing_ok=True)
             vaultpath.write_text(pdf.with_name(pdf.stem + ".data.json"), blob + "\n")
         print(f"{pdf.name[:48]:48} pages {len(raw):4} (docling {used['docling']:4}, "
               f"pypdf {used['pypdf']:4}, ocr {used['ocr']:3}, disagree {len(used['disagree']):3})  rows {len(data['spec_rows']):4}  "

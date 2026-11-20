@@ -11,7 +11,7 @@ src/datasheet_vault/
   ingest.py              dsvault ingest: the whole pipeline for the inbox (systemd runs this)
   file_pdfs.py           dsvault file: plan / apply / undo / check
   docling_extract.py     dsvault extract: Docling conversion, chunked, resumable, content-addressed cache
-  sidecars.py            dsvault sidecars: .text.md + .data.json
+  sidecars.py            dsvault sidecars: .text.txt + .data.json
   cards.py               dsvault cards: Obsidian cards
   build_db.py            dsvault db: autonotes.sqlite
   verify_library.py      dsvault verify: checks
@@ -19,6 +19,7 @@ src/datasheet_vault/
   enrichment.py          vendor tables → readings; adapter interface, plugin discovery, TI adapter; ti_overrides.json
   fuse.py                page-1 / ROC / prose voting, anomaly flags
   classify.py            product type, topology, manufacturer
+  corrections.py         hand corrections from a card's `fix` list
   papers.py              dsvault papers: research papers (on extractor/paper_source.py)
   trm.py                 dsvault trm: search and register addresses in long reference manuals
   vaultpath.py           vault discovery, case-safe paths, LF writes

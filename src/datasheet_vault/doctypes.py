@@ -12,7 +12,7 @@ Detection, first hit wins:
 import re
 from pathlib import Path
 
-# which elements each type gets in its .data.json; text (.text.md) and a card/note always
+# which elements each type gets in its .data.json; text (.text.txt) and a card/note always
 PROFILES = {
     "datasheet":        {"spec_rows": True, "params": True, "registers": True},
     "user_manual":      {"spec_rows": True, "params": False, "registers": True},

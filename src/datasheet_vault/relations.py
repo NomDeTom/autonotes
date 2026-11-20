@@ -105,7 +105,7 @@ def links_for(f: Path, d: dict, parts: dict, matcher):
     card = _card_props(f, stem)
     title = " ".join(filter(None, [doc.get("title"), (doc.get("paper") or {}).get("title")]))
     name_keys, title_keys = norm(Path(doc.get("original_name") or "").stem + " " + stem), norm(title)
-    text_f = f.with_name(stem + ".text.md")
+    text_f = f.with_name(stem + vaultpath.TEXT_SUFFIX)
     pages = _pages(text_f.read_text(encoding="utf-8")) if text_f.exists() else {}
     hits = {}                                            # card stem -> {part, pages, n}
     for p, body in pages.items():

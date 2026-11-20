@@ -21,7 +21,7 @@ STEPS = {
     "ingest":  ("ingest", "one pass over Import files/: file, extract, build, report"),
     "file":    ("file_pdfs", "filing: plan / apply / undo / check"),
     "extract": ("docling_extract", "Docling conversion into the cache (chunked, resumable)"),
-    "sidecars": ("sidecars", "write .text.md and .data.json"),
+    "sidecars": ("sidecars", "write .text.txt and .data.json"),
     "link":    ("relations", "link app notes, manuals, errata and papers to the parts they concern"),
     "cards":   ("cards", "write the Obsidian cards"),
     "db":      ("build_db", "build <vault>/autonotes.sqlite"),
