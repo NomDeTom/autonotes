@@ -68,3 +68,9 @@ def test_generated_pdf_reads(tmp_path):
     with pdfplumber.open(pdf) as doc:
         table = doc.pages[1].extract_tables()[0]
     assert table[0][:2] == ["PARAMETER", "SYMBOL"] and table[3][:2] == ["Feedback voltage", "VFB"]
+
+
+@pytest.mark.parametrize("comment", ["<!-- image hidden -->", "<!-- image\nhidden -->", "<!-- image hidden --!>"])
+def test_comments_are_not_compared(comment):
+    from autonotes import sidecars
+    assert sidecars._tokens(f"Input voltage {comment} range") == {"input", "voltage", "range"}
