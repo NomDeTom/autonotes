@@ -133,12 +133,13 @@ def obsidian_safe(text: str) -> str:
                      for line in text.split("\n"))
 
 
+_COMMENT = re.compile(r"<!--.*?--!?>", re.S)     # may span lines
 _TOKEN = re.compile(r"[a-z0-9µ]+(?:\.[0-9]+)?")
 DISAGREE = 0.30      # share of Docling's tokens that pypdf does not have; ~ the worst 1-2 % of pages
 
 
 def _tokens(text: str) -> set:
-    text = re.sub(r"<!--.*?-->", " ", fix_symbol_pua(text or "").lower())
+    text = _COMMENT.sub(" ", fix_symbol_pua(text or "").lower())
     return {w for w in _TOKEN.findall(text) if len(w) > 1}
 
 
