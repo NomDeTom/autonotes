@@ -1,0 +1,16 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions      # keeps the pinned commits and their version comments current
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
