@@ -23,6 +23,7 @@ STEPS = {
     "extract": ("docling_extract", "Docling conversion into the cache (chunked, resumable)"),
     "sidecars": ("sidecars", "write .text.txt and .data.json"),
     "link":    ("relations", "link app notes, manuals, errata and papers to the parts they concern"),
+    "values":  ("keyvalues", "apply the key values defined in autonotes.toml (--dry-run to try them)"),
     "cards":   ("cards", "write the Obsidian cards"),
     "db":      ("build_db", "build <vault>/autonotes.sqlite"),
     "verify":  ("verify_library", "check the library"),
@@ -102,6 +103,12 @@ def cmd_doctor(argv):
         src = cfg["_source"] or "defaults (no autonotes.toml; older settings honoured)"
         layout = "Library layout" if (root / "Library").is_dir() else "older layout: run `autonotes migrate`"
         print(f"vault           {root}  ({layout})\nvault settings  {src}")
+        from autonotes import keyvalues
+        defs, problems = keyvalues.definitions(cfg)
+        if defs or problems:
+            print(f"key values      {', '.join(d['key'] for d in defs) or 'none usable'}")
+        for p in problems:
+            print(f"                not used: {p}")
     else:
         print("vault           not found — `autonotes init PATH`, or set AUTONOTES_VAULT")
     print("\nreaders")

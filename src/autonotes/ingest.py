@@ -46,7 +46,7 @@ import sys
 import time
 from pathlib import Path
 
-from autonotes import config, enrichment, readers, vaultpath
+from autonotes import config, enrichment, keyvalues, readers, vaultpath
 
 PY = sys.executable
 SETTINGS = config.VAULT_DEFAULTS                # replaced by the vault's settings in main()
@@ -316,13 +316,14 @@ def absorb_tables(root: Path, files, log, dry=False, move_unknown=True):
 def uncorrected(root: Path):
     """Documents whose card `fix` entries differ from what their `.data.json` last applied."""
     from autonotes import corrections
-    out = []
+    out, values = [], [d["key"] for d in keyvalues.definitions(config.vault(root))[0]]
     for data_file in sorted((root / "Library").glob("*/*.data.json")):
         stem = data_file.name[: -len(".data.json")]
         card = data_file.with_name(stem + ".md")
         if stem.startswith(MARKED) or not card.exists():
             continue
-        fixes, problems = corrections.read(corrections.parse_frontmatter(card.read_text(encoding="utf-8")))
+        fixes, problems = corrections.read(
+            corrections.parse_frontmatter(card.read_text(encoding="utf-8")), values)
         for k in corrections.RENAMING:
             fixes.pop(k, None)
         doc = json.loads(data_file.read_text(encoding="utf-8")).get("document", {})
@@ -356,6 +357,30 @@ def apply_corrections(root: Path, log, dry=False):
         lines.append("library check " + ("passed" if verify == 0 else "**failed**")
                      + ("" if rc == 0 else " — rebuild had errors, see run log"))
     return lines
+
+
+def apply_values(root: Path, log, dry=False):
+    """When the `[[params]]` in autonotes.toml have changed, apply them to every document.
+    -> report lines"""
+    defs, problems = keyvalues.definitions(config.vault(root))
+    now = keyvalues.revision([defs, problems]) if defs or problems else ""
+    seen = STATE / f"values-{keyvalues.revision([str(root)])}.txt"
+    if now == (seen.read_text(encoding="utf-8") if seen.exists() else ""):
+        return []
+    lines = [f"**not used**: {p}" for p in problems]
+    if dry:
+        return lines + ["would apply the changed key values in autonotes.toml"]
+    rc = run([PY, "-m", "autonotes.keyvalues", "--vault", root], log)
+    if rc == 0:
+        seen.write_text(now, encoding="utf-8")
+    return lines + ["key values applied to the library: " + (", ".join(d["key"] for d in defs) or "none defined")
+                    + ("" if rc == 0 else " — **with errors**, see run log; the next pass retries")]
+
+
+def cards_edited(root: Path) -> bool:
+    """A card was saved after the database was built, so its properties may be out of date there."""
+    db = root / "autonotes.sqlite"
+    return db.exists() and any(c.stat().st_mtime > db.stat().st_mtime for c in (root / "Library").glob("*/*.md"))
 
 
 def write_report(root: Path, lines):
@@ -480,6 +505,11 @@ def main():
             print("\n".join(lines))
             if not args.dry_run:
                 write_report(root, lines)
+        lines = apply_values(root, log, args.dry_run)
+        if lines:
+            print("\n".join(lines))
+            if not args.dry_run:
+                write_report(root, lines)
         if args.nightly:
             write_report(root, nightly(root, args, log) + refresh(root, log, args.dry_run))
             return
@@ -521,6 +551,8 @@ def main():
         lines = refresh(root, log, args.dry_run)
         if lines and not args.dry_run:
             write_report(root, lines)
+        if not args.dry_run and cards_edited(root):
+            run([PY, "-m", "autonotes.build_db", "--vault", root], log)
     if log_path.stat().st_size == 0:
         log_path.unlink()
 

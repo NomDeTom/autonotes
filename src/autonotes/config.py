@@ -46,6 +46,9 @@ VAULT_DEFAULTS = {
         # folders under the vault holding vendor tables (TI parametric exports, …)
         "folders": ["Parametrics", "Reference Material/TI Parametrics"],
     },
+    # key values of the vault's own, beside vin, vout, iout, fsw and vstart; see keyvalues.py:
+    #   [[params]]  key = "iq"  unit = "µA"  rows = ["quiescent current"]
+    "params": [],
 }
 
 
@@ -145,4 +148,8 @@ def render_vault_toml(cfg: dict) -> str:
     ]
     for r in cfg["filing"]["rules"]:
         lines += ["", "[[filing.rules]]"] + [f"{k} = {q(v)}" for k, v in r.items()]
+    if cfg.get("params"):
+        lines += ["", "# Key values of your own, read from every datasheet; see `autonotes values --help`."]
+    for p in cfg.get("params") or []:
+        lines += ["", "[[params]]"] + [f"{k} = {q(v, ensure_ascii=False)}" for k, v in p.items()]
     return "\n".join(lines) + "\n"

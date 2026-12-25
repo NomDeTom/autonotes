@@ -21,7 +21,7 @@ import json
 import re
 from pathlib import Path
 
-from autonotes import vaultpath
+from autonotes import corrections, keyvalues, vaultpath
 
 NOTES = "## Notes"
 ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3}
@@ -29,6 +29,7 @@ OWNED = [
     "doc_type", "part", "parts", "manufacturer", "title", "revision", "pages", "lcsc",
     "pdf", "text", "confidence", "contested", "verified_params",
     "vin_min", "vin_max", "confidence_vin", "vout_min", "vout_max", "confidence_vout",
+    "vstart", "vstart_typ", "vstart_note", "confidence_vstart",
     "iout_max", "confidence_iout", "fsw_min_khz", "fsw_max_khz", "confidence_fsw",
     "spec_rows", "spec_rows_high", "registers", "flags",
     "product_type", "topology", "converts_voltage", "steps_down",
@@ -54,6 +55,8 @@ views:
       - category
 ```
 """
+# names the vault-defined values on this card, so their properties go when the definition does
+VALUES_KEY = "vault_values"
 # Properties a person owns and cards.py never writes: category, verified (list of params checked),
 # verified_on, verified_note, lcsc (correction), fix (see corrections.py), original_name, tags, …
 # The schema-1 cards wrote a generated boolean `verified`; that one is dropped on regeneration.
@@ -113,7 +116,12 @@ def properties(data: dict, pdf: Path) -> dict:
             props[lo_k] = p.get("min") if p else None
         props[hi_k] = p.get("max") if p else None
         props[f"confidence_{key}"] = p.get("confidence") if p else None
-    rated = [p["confidence"] for p in params.values() if p.get("confidence") not in (None, "none")]
+    start = params.get("vstart")
+    if start:                                         # only on cards whose datasheet states one
+        props.update(vstart=start.get("max"), vstart_typ=start.get("typ"),
+                     vstart_note=start.get("note"), confidence_vstart=start.get("confidence"))
+    rated = [p["confidence"] for k, p in params.items()
+             if k != "vstart" and p.get("defined") != "vault" and p.get("confidence") not in (None, "none")]
     props["confidence"] = min(rated, key=ORDER.get) if rated else "none"
     props["contested"] = sorted(k for k, p in params.items() if p.get("contested"))
     props["verified_params"] = sorted(k for k, p in params.items() if isinstance(p.get("verified"), dict))
@@ -143,6 +151,12 @@ def properties(data: dict, pdf: Path) -> dict:
     if d.get("doc_type") != "datasheet":
         props["related"] = [f"[[{r['doc']}]]" for r in d.get("relates_to") or []]
         props["related_suggested"] = [f"[[{r['doc']}]]" for r in d.get("relates_to_suggested") or []]
+    own = [p for p in data.get("params", []) if p.get("defined") == "vault"]
+    if own:                                           # key values defined in autonotes.toml
+        for p in own:
+            props.update({f"{p['key']}_{k}": p[k] for k in ("min", "typ", "max", "note") if p.get(k) is not None})
+            props[f"confidence_{p['key']}"] = p.get("confidence")
+        props[VALUES_KEY] = [p["key"] for p in own]
     props["corrected"] = sorted(d.get("corrections") or {})
     props["generated"] = data.get("extraction", {}).get("generated")
     return props
@@ -156,8 +170,9 @@ def body(data: dict, pdf: Path) -> str:
              f"**Data:** `{pdf.stem}.data.json`", ""]
     params = data.get("params", [])
     if params:
-        lines += ["| Parameter | Min | Max | Unit | Confidence | Sources | Page |",
-                  "|---|---|---|---|---|---|---|"]
+        typ = any(p.get("typ") is not None for p in params)     # the column only where one is given
+        lines += [f"| Parameter | Min |{' Typ |' if typ else ''} Max | Unit | Confidence | Sources | Page |",
+                  "|---" * (8 if typ else 7) + "|"]
         for p in params:
             conf = p["confidence"]
             if p.get("contested"):
@@ -165,10 +180,15 @@ def body(data: dict, pdf: Path) -> str:
             if isinstance(p.get("verified"), dict):
                 conf += f" · verified ({p['verified'].get('by')}, {p['verified'].get('on')})"
             srcs = sorted({r["source"] for r in p.get("readings", [])})
-            lines.append(f"| {p['key']} | {_n(p.get('min'))} | {_n(p.get('max'))} | "
+            lines.append(f"| {p['key']} | {_n(p.get('min'))} | "
+                         + (f"{_n(p.get('typ'))} | " if typ else "") + f"{_n(p.get('max'))} | "
                          f"{p.get('unit', '')} | {conf} | {', '.join(srcs)} | "
                          f"{p.get('page') or '—'} |")
         lines.append("")
+        told = [f"- **{p['key']}**: " + " — ".join(filter(None, [p.get("conditions"), p.get("note")]))
+                for p in params if p.get("conditions") or p.get("note")]
+        if told:
+            lines += ["Conditions and notes:", "", *told, ""]
     rows = data.get("spec_rows", [])
     if rows:
         by = {}
@@ -202,6 +222,11 @@ def render(card: Path, data: dict, pdf: Path, old: str | None = None) -> str:
     paper = data["document"].get("doc_type") == "paper"
     props = paper_properties(data, pdf) if paper else properties(data, pdf)
     owned = PAPER_OWNED if paper else OWNED
+    if not paper:
+        mine = set(_value_names(corrections.parse_frontmatter(old).get(VALUES_KEY)))
+        # a property the person already had under the same name stays theirs
+        new = [n for n in _value_names(props.get(VALUES_KEY)) if n in mine or n not in fm]
+        owned = [*owned, *new, *sorted(mine - set(new)), VALUES_KEY]
     out = ["---"]
     for k in owned:
         if k in props:                                # related* only on non-datasheet cards
@@ -219,6 +244,18 @@ def render(card: Path, data: dict, pdf: Path, old: str | None = None) -> str:
 
 PAPER_OWNED = ["doc_type", "title", "authors", "year", "venue", "doi", "arxiv", "pages",
                "pdf", "text", "related", "related_suggested", "generated"]
+
+
+def _value_names(keys) -> list:
+    return [n for k in (keys if isinstance(keys, list) else [])
+            for n in keyvalues.card_names(k)]
+
+
+def user_properties(card: Path) -> dict:
+    """What a person put on a card: every property cards.py does not write."""
+    props = corrections.parse_frontmatter(card.read_text(encoding="utf-8"))
+    written = {*OWNED, *PAPER_OWNED, VALUES_KEY, *_value_names(props.get(VALUES_KEY))}
+    return {k: v for k, v in props.items() if k not in written}
 
 
 def card_path(data_file: Path, data: dict | None = None) -> Path:
@@ -268,10 +305,15 @@ def main():
     ap.add_argument("--doc", action="append", default=[], help="exact document name (repeatable)")
     args = ap.parse_args()
     root = vaultpath.root_of(vaultpath.find_vault(args.vault))
+    print(f"{write(root, args.only, args.doc)} card(s) written")
+
+
+def write(root: Path, substring="", only=()) -> int:
+    """Render the cards of every document, or of those named in `only`."""
     n = 0
     for data_file in sorted(root.rglob("*.data.json")):
         stem = data_file.name[: -len(".data.json")]
-        if args.only.lower() not in stem.lower() or (args.doc and stem not in args.doc):
+        if substring.lower() not in stem.lower() or (only and stem not in only):
             continue
         data = json.loads(data_file.read_text(encoding="utf-8"))
         pdf = data_file.with_name(data["document"]["file"])
@@ -285,7 +327,7 @@ def main():
             continue
         vaultpath.write_text(card, render(card, data, pdf))
         n += 1
-    print(f"{n} card(s) written")
+    return n
 
 
 if __name__ == "__main__":

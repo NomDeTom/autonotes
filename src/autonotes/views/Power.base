@@ -12,6 +12,7 @@ views:
       - topology
       - vin_min
       - vin_max
+      - vstart
       - vout_min
       - vout_max
       - iout_max

@@ -13,18 +13,20 @@ Tables:
     documents(doc, file, path, sha256, pages, doc_type, category, product_type, title,
               manufacturer, revision, parts, lcsc, doi, arxiv, authors, year, original_name, json)
     params(doc, key, min, typ, max, unit, confidence, contested, verified_by, verified_on,
-           page, flags)
-    readings(doc, key, source, extractor, page, file, min, max)
+           page, flags, conditions, note)
+    readings(doc, key, source, extractor, page, file, min, max, typ, conditions)
     enrichment(doc, source, file, category, date, field, value)
     spec_rows(doc, page, section, grp, symbol, parameter, conditions, min, typ, max, unit,
               extractor, confidence, flags)
     registers(doc, name, address, reset, page, description)
     register_fields(doc, register, address, bits, name, access, reset, description)
     relations(doc, related_doc, part, status, evidence)   -- status: confirmed | suggested
+    card_properties(doc, property, value)                 -- what a person added to the card
     pages(doc, page, text)      -- FTS5 full-text index over every page of every .text.txt
 
 Example queries:
     SELECT doc, min, max FROM params WHERE key='vin' AND max >= 24 AND confidence='high';
+    SELECT doc, typ, max FROM params WHERE key='vstart' AND max <= 1;      -- starts from 1 V
     SELECT doc, key FROM params WHERE contested AND verified_by IS NULL;   -- needs a person
     SELECT * FROM readings WHERE doc='tps55287' AND key='vin';            -- why it is contested
     SELECT doc, page, snippet(pages, 2, '[', ']', '…', 12) FROM pages WHERE pages MATCH 'IQ NEAR inversion';
@@ -37,7 +39,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from autonotes import vaultpath
+from autonotes import cards, vaultpath
 
 SCHEMA = """
 CREATE TABLE documents(doc TEXT PRIMARY KEY, file TEXT, path TEXT, sha256 TEXT, pages INTEGER,
@@ -46,10 +48,11 @@ CREATE TABLE documents(doc TEXT PRIMARY KEY, file TEXT, path TEXT, sha256 TEXT, 
     original_name TEXT, json TEXT);
 CREATE TABLE params(doc TEXT, key TEXT, min REAL, typ REAL, max REAL, unit TEXT,
     confidence TEXT CHECK (confidence IN ('high','medium','low','none')),
-    contested INTEGER, verified_by TEXT, verified_on TEXT, page INTEGER, flags TEXT);
+    contested INTEGER, verified_by TEXT, verified_on TEXT, page INTEGER, flags TEXT,
+    conditions TEXT, note TEXT);
 -- every reading behind a param: the evidence, not just the verdict
 CREATE TABLE readings(doc TEXT, key TEXT, source TEXT, extractor TEXT, page INTEGER,
-    file TEXT, min REAL, max REAL);
+    file TEXT, min REAL, max REAL, typ REAL, conditions TEXT);
 -- external tables (vendor exports, later distributor data), one row per field
 CREATE TABLE enrichment(doc TEXT, source TEXT, file TEXT, category TEXT, date TEXT,
     field TEXT, value TEXT);
@@ -62,11 +65,14 @@ CREATE TABLE register_fields(doc TEXT, register TEXT, address TEXT, bits TEXT, n
     access TEXT, reset TEXT, description TEXT);
 CREATE TABLE relations(doc TEXT, related_doc TEXT, part TEXT, status TEXT
     CHECK (status IN ('confirmed','suggested')), evidence TEXT);
+-- the person's own card properties (category, tags, anything added), one row per value
+CREATE TABLE card_properties(doc TEXT, property TEXT, value TEXT);
 CREATE VIRTUAL TABLE pages USING fts5(doc UNINDEXED, page UNINDEXED, text,
     tokenize = 'unicode61');
 CREATE INDEX params_key ON params(key, confidence);
 CREATE INDEX spec_doc ON spec_rows(doc, page);
 CREATE INDEX spec_symbol ON spec_rows(symbol);
+CREATE INDEX card_property ON card_properties(property, value);
 CREATE INDEX relations_to ON relations(related_doc);
 """
 _PAGE = re.compile(r"^=== PAGE (\d+) ===$", re.M)
@@ -103,13 +109,14 @@ def build(vault: Path, out: Path):
                     json.dumps(d, ensure_ascii=False)))
         for p in data.get("params", []):
             v = p.get("verified") if isinstance(p.get("verified"), dict) else {}
-            db.execute("INSERT INTO params VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO params VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (doc, p["key"], p.get("min"), p.get("typ"), p.get("max"), p.get("unit"),
                         p.get("confidence"), int(bool(p.get("contested"))), v.get("by"),
-                        v.get("on"), p.get("page"), json.dumps(p.get("flags") or [])))
-            db.executemany("INSERT INTO readings VALUES (?,?,?,?,?,?,?,?)",
+                        v.get("on"), p.get("page"), json.dumps(p.get("flags") or []),
+                        p.get("conditions"), p.get("note")))
+            db.executemany("INSERT INTO readings VALUES (?,?,?,?,?,?,?,?,?,?)",
                            [(doc, p["key"], r.get("source"), r.get("extractor"), r.get("page"),
-                             r.get("file"), r.get("min"), r.get("max"))
+                             r.get("file"), r.get("min"), r.get("max"), r.get("typ"), r.get("conditions"))
                             for r in p.get("readings", [])])
         for source, e in (data.get("enrichment") or {}).items():
             fields = {**(e.get("values") or {}), **(e.get("unmapped") or {})}
@@ -133,6 +140,11 @@ def build(vault: Path, out: Path):
             db.executemany("INSERT INTO relations VALUES (?,?,?,?,?)",
                            [(doc, r.get("doc"), r.get("part"), status, r.get("evidence"))
                             for r in d.get(key) or []])
+        card = cards.card_path(data_file)
+        if card.exists():
+            db.executemany("INSERT INTO card_properties VALUES (?,?,?)",
+                           [(doc, k, str(v)) for k, vs in cards.user_properties(card).items()
+                            for v in (vs if isinstance(vs, list) else [vs]) if v not in ("", None)])
         text_file = data_file.with_name(doc + vaultpath.TEXT_SUFFIX)
         if text_file.exists():
             rows = list(split_pages(text_file.read_text(encoding="utf-8")))
