@@ -27,8 +27,9 @@ TOPOLOGIES = ("buck", "boost", "buck-boost", "linear")
 FIELDS = {
     "name": None, "doc_type": DOC_TYPES, "product_type": tuple(classify.TYPES),
     "topology": TOPOLOGIES, "manufacturer": None, "parts": None, "title": None, "revision": None,
-    "superseded_by": None,
+    "superseded_by": None, "vstart": None,
 }
+NUMERIC = ("vstart",)                 # key values: also as `vstart_min`, `_typ`, `_max` and `_note`
 RENAMING = ("name", "superseded_by")  # applied by file_pdfs.py rename, not to the .data.json
 KEY = "fix"
 REFUSED_KEY = "fix_refused"          # why the last `name` correction was not applied
@@ -63,8 +64,11 @@ def parse_frontmatter(text: str) -> dict:
     return out
 
 
-def read(props: dict):
-    """-> ({field: value}, [problem, ...]) from a card's properties."""
+def read(props: dict, values=()):
+    """-> ({field: value}, [problem, ...]) from a card's properties. `values` are the vault's own
+    key values (keyvalues.py), which take a number like `vstart` does."""
+    numeric = {f"{v}{part}": v for v in (*NUMERIC, *values) for part in ("", "_min", "_typ", "_max")}
+    notes = {f"{v}_note" for v in (*NUMERIC, *values)}
     raw = props.get(KEY)
     entries = raw if isinstance(raw, list) else [raw] if raw not in (None, "") else []
     fixes, problems = {}, []
@@ -76,17 +80,19 @@ def read(props: dict):
         field, value = re.sub(r"[\s-]+", "_", field.strip().lower()), value.strip()
         if not sep:
             problems.append(f"`{e}`: expected `field = value`")
-        elif field not in FIELDS:
-            problems.append(f"`{e}`: no field `{field}` (one of {', '.join(FIELDS)})")
+        elif field not in FIELDS and field not in numeric and field not in notes:
+            problems.append(f"`{e}`: no field `{field}` (one of {', '.join([*FIELDS, *values])})")
         elif not value:
             problems.append(f"`{e}`: empty value")
-        elif FIELDS[field] and value not in FIELDS[field]:
+        elif FIELDS.get(field) and value not in FIELDS[field]:
             problems.append(f"`{e}`: `{value}` is not one of {', '.join(FIELDS[field])}")
+        elif field in numeric and not re.fullmatch(r"-?\d+(\.\d+)?" + (r"\s*V?" if numeric[field] in NUMERIC else ""), value, re.I):
+            problems.append(f"`{e}`: `{value}` is not a number" + ("" if numeric[field] in NUMERIC else " (leave out the unit)"))
         elif field in fixes:
             problems.append(f"`{e}`: `{field}` corrected twice; the first is used")
         else:
             fixes[field] = [p.strip() for p in value.split(",") if p.strip()] \
-                if field == "parts" else value
+                if field == "parts" else float(value.rstrip("vV ")) if field in numeric else value
     return fixes, problems
 
 
@@ -101,7 +107,7 @@ def apply(document: dict, fixes: dict):
             document.update(topology_class=v, topology_by="card")
         elif k == "manufacturer":
             document.update(manufacturer=v, manufacturer_by="card")
-        else:
+        elif k in FIELDS and k not in NUMERIC:         # the rest are key values, which belong in params
             document[k] = v
     document["corrections"] = applied
     return document

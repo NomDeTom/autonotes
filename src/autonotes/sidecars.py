@@ -43,14 +43,18 @@ from pathlib import Path
 from autonotes import __version__, classify, config, corrections, doctypes
 from autonotes import enrichment
 from autonotes import fuse
+from autonotes import keyvalues
+from autonotes import startup
 from autonotes import vaultpath
 import dataclasses
 
+from autonotes.build_db import split_pages
 from autonotes.extractor import docling_device_info, docling_prose, docling_registers
 from autonotes.extractor.docling_tables import extract as docling_rows, fix_symbol_pua, norm_unit, to_number
 
 OUTPUT = config.cache_dir()
 SETTINGS = config.VAULT_DEFAULTS                # replaced by the vault's settings in main()
+VALUES = []                                     # the vault's own key values, likewise
 
 
 def readers_ok(name):
@@ -452,7 +456,7 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
 
     prev = previous(pdf)
     card = card_props(pdf)
-    fixes, fix_problems = corrections.read(card)
+    fixes, fix_problems = corrections.read(card, [d["key"] for d in VALUES])
     if fixes.get("doc_type"):                          # a `fix: doc_type = …` entry wins over the override
         card = {**card, "doc_type_override": fixes["doc_type"]}
     # Docling's page 1 and pypdf's can differ (reading order, spacing): the first specific
@@ -529,6 +533,14 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
         data["params"] = [p for p in data["params"] if p["key"] != "fsw" and
                           any(r["source"] != "page1" for r in p["readings"])]
 
+    rows = merge_rows(d_rows, elec) if prof["spec_rows"] else []
+    vstart = startup.param(klass.get("topology_class"), rows,
+                           {n: fix_symbol_pua(t or "") for n, t in raw_pages.items()}, fixes) \
+        if prof["params"] else None
+    if vstart:
+        _apply_verification([vstart], card, prev.get("params", []), today)
+        data["params"].append(vstart)
+
     document = {
         "file": pdf.name, "original_name": original_name, "sha256": digest, "pages": n_pages,
         "doc_type": kind, "doc_type_evidence": kind_why, "category": category or None,
@@ -556,7 +568,7 @@ def build_data(pdf, digest, n_pages, cache, raw_pages, today, exports=None, over
             "unit_repairs": repaired,
         },
         "params": data["params"],
-        "spec_rows": merge_rows(d_rows, elec) if prof["spec_rows"] else [],
+        "spec_rows": rows,
         "registers": regs,
         "flags": flags,
     }
@@ -698,8 +710,11 @@ def main():
     today = datetime.date.today().isoformat()
     root = vaultpath.root_of(vault)
     exports = []
-    global SETTINGS
+    global SETTINGS, VALUES
     SETTINGS = config.vault(root)
+    VALUES, problems = keyvalues.definitions(SETTINGS)
+    for p in problems:
+        print(f"not used: {p}")
     for folder in (root / f for f in SETTINGS["enrichment"]["folders"]):
         exports += enrichment.load_exports(folder)
     overrides = enrichment.load_overrides()
@@ -734,6 +749,7 @@ def main():
             data["flags"] = sorted(set(data["flags"]) | {"no_text_layer"}
                                    | ({"text_from_ocr"} if use_ocr else set()))
         text = clean_text(text)
+        keyvalues.apply(data, dict(split_pages(text)), VALUES)
         blob = clean_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
         side = len(text.encode()) + len(blob.encode())
         size = pdf.stat().st_size
