@@ -261,13 +261,13 @@ def extract(pdf: Path, converter, args, max_chunks: int | None = None) -> dict:
         now, _ = isolate.used_mb()
         manifest["chunks"][name] = {"status": status, "seconds": round(dt, 1),
                                     "s_per_page": round(dt / (b - a + 1), 2),
-                                    "at": round(time.time(), 1), "peak_rss_mb": peak_rss_mb(),
+                                    "at": time.time(), "peak_rss_mb": peak_rss_mb(),
                                     "base_mb": base, "part_peak_mb": peak, "after_mb": now}
         write_atomic(out_dir / "manifest.json", json.dumps(manifest, indent=1))
         isolate.mark_part(out_dir, None)
         print(f"  {name}  {status:10.10}  {dt:6.1f}s  {dt / (b - a + 1):5.2f} s/p  "
               f"rss {peak_rss_mb():.0f} MB", flush=True)
-        if None not in (base, peak, now):
+        if args.lock_fd is not None and None not in (base, peak, now):    # there is a parent to go on
             growth = max(growth, peak - base)
             if i + 1 < len(todo) and not isolate.fits(now, growth, isolate.available_mb(),
                                                       isolate.budget_mb(), isolate.reserve_mb()):
@@ -370,9 +370,9 @@ def convert_all(pdfs, args):
             failed += 1
             continue
         m = extract(pdf, converter, args, args.max_chunks)
-        have = isolate.converted(cache_dir(m["sha256"], args.ocr, args.cache_tag))
-        failed += any(c["status"] not in ("success", "partial_success") and isolate.pages_of(k)[0] not in have
-                      for k, c in m["chunks"].items())
+        first, last = page_range(pdf, args.pages)
+        missing = set(range(first, last + 1)) - isolate.converted(cache_dir(m["sha256"], args.ocr, args.cache_tag))
+        failed += bool(missing) and not args.max_chunks
     sys.exit(1 if failed else 0)
 
 

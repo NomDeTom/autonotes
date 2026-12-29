@@ -35,6 +35,8 @@ WORKER = textwrap.dedent("""
         once = out / "once"
         if rules.get("term_once") and not once.exists():
             once.touch(); os.kill(os.getpid(), 15)
+        if rules.get("half") == a:
+            (out / (isolate.name(a, b) + ".json")).write_text("{}"); os.kill(os.getpid(), 9)
         if a <= rules.get("error", 0) <= b: status = "error: bad page"
         else:
             status = "success"
@@ -254,12 +256,12 @@ def cli(tmp_path):
         w.add_blank_page(100, 100)
     w.write(tmp_path / "x.pdf")
 
-    def go(**settings):
+    def go(*options, **settings):
         env = dict(os.environ, AUTONOTES_CACHE_DIR=str(tmp_path / "cache"), XDG_CONFIG_HOME=str(tmp_path),
                    PYTHONPATH=os.pathsep.join([str(fake), *sys.path]), AUTONOTES_RESERVE_MB="1",
                    **{k: str(v) for k, v in settings.items()})
         env.pop("DOCLING_PYTHON", None)
-        r = subprocess.run([sys.executable, "-m", "autonotes.docling_extract", str(tmp_path / "x.pdf")],
+        r = subprocess.run([sys.executable, "-m", "autonotes.docling_extract", str(tmp_path / "x.pdf"), *options],
                            env=env, capture_output=True, text=True, timeout=100)
         out = next((tmp_path / "cache" / "docling").iterdir())
         return r, out
@@ -280,3 +282,60 @@ def test_cli_small_parts_share_a_process(cli):
     r, out = cli(FAKE_PAGE_MB=1, AUTONOTES_MEMORY_MB=2000)
     assert r.returncode == 0, r.stdout + r.stderr
     assert r.stdout.count("chunk(s) to do") == 1 and len(isolate.converted(out)) == 60
+
+
+def test_cli_without_a_parent_converts_everything(cli):
+    r, out = cli("--chunks-per-process", "0", FAKE_PAGE_MB=5, FAKE_KEEP_MB=150, AUTONOTES_MEMORY_MB=400)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(isolate.converted(out)) == 60 and "to a fresh process" not in r.stdout
+
+
+def test_half_a_part_is_gone_however_the_run_ends(convert, monkeypatch):
+    free = iter([100_000] + [0] * 1000)          # room for the first child, then none
+    monkeypatch.setattr(isolate, "available_mb", lambda: next(free))
+    ok, pages, _ = convert(20, half=1)
+    assert not ok and not pages
+    assert not list(convert.out.glob("p*.json")) and not (convert.out / "converting").exists()
+
+
+def test_waits_once_not_for_every_size(convert, monkeypatch):
+    waits = []
+    monkeypatch.setattr(isolate, "wait_for_room", lambda mb, seconds: waits.append(seconds))
+    assert not convert(20)[0]
+    assert waits == [isolate.WAIT_S, 0, 0]
+
+
+def test_a_paper_is_done_only_with_every_page(tmp_path, monkeypatch):
+    import hashlib
+
+    import pypdf
+
+    from autonotes import config
+    from autonotes.extractor import paper_source
+    w = pypdf.PdfWriter()
+    for _ in range(30):
+        w.add_blank_page(100, 100)
+    pdf = tmp_path / "x.pdf"
+    w.write(pdf)
+    monkeypatch.setattr(config, "cache_dir", lambda: tmp_path)
+    assert not paper_source.docling_done(pdf)
+    cache = tmp_path / "docling" / hashlib.sha256(pdf.read_bytes()).hexdigest()[:16]
+    cache.mkdir(parents=True)
+    (cache / "p0001-0020.pages.json").write_text("{}")
+    assert not paper_source.docling_done(pdf)
+    (cache / "p0021-0030.pages.json").write_text("{}")
+    assert paper_source.docling_done(pdf)
+
+
+def test_failed_conversion_is_queued_for_the_night(tmp_path, monkeypatch):
+    from autonotes import ingest
+    monkeypatch.setattr(ingest, "page_count", lambda pdf: 3)
+    monkeypatch.setattr(ingest, "has_text_layer", lambda pdf: True)
+    monkeypatch.setattr(ingest.readers, "usable", lambda reader, settings: reader == "docling")
+    pdf, queue = tmp_path / "x.pdf", tmp_path / "queue"
+    monkeypatch.setattr(ingest, "run", lambda *a, **k: 0)
+    ingest._extract_one(pdf, None, 250, queue, False, None)
+    assert not queue.exists()
+    monkeypatch.setattr(ingest, "run", lambda *a, **k: 1)
+    ingest._extract_one(pdf, None, 250, queue, False, None)
+    assert queue.read_text().split() == [str(pdf)]

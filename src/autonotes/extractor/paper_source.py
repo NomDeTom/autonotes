@@ -52,6 +52,15 @@ class Paper:
         return "".join(f"\n{PAGE_MARKER % (i + 1)}\n{t}" for i, t in enumerate(self.pages))
 
 
+def docling_done(pdf: Path) -> bool:
+    """Every page converted, not just some of them."""
+    from pypdf import PdfReader
+
+    from autonotes import isolate
+    cache = _docling_cache(pdf)
+    return bool(cache) and isolate.converted(cache) >= set(range(1, len(PdfReader(str(pdf)).pages) + 1))
+
+
 def _docling_cache(pdf: Path):
     c = config.cache_dir() / "docling" / hashlib.sha256(pdf.read_bytes()).hexdigest()[:16]
     return c if c.is_dir() else None

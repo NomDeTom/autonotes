@@ -382,7 +382,7 @@ def _ensure_docling(vault, src, paper_source) -> str:
     """Convert a paper with Docling before naming it (a few pages; cached by content, so the
     extraction step reuses it). -> why Docling was not used, or "" if it was."""
     from autonotes import readers
-    if paper_source._docling_cache(src):
+    if paper_source.docling_done(src):
         return ""
     if not readers.usable("docling", config.vault(root_of(vault))):
         return "Docling not available or disabled"

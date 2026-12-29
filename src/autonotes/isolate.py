@@ -139,6 +139,17 @@ def drop_halves(out_dir):
             f.unlink()
 
 
+@contextlib.contextmanager
+def tidied(out_dir):
+    """However a round ends, readers must not find half a part, nor the next round an old mark."""
+    try:
+        mark_part(out_dir, None)
+        yield
+    finally:
+        mark_part(out_dir, None)
+        drop_halves(out_dir)
+
+
 def converted(out_dir):
     """Page numbers already in the cache, whatever sizes of part they came in."""
     pages = set()
@@ -231,9 +242,9 @@ def converter_lock(path):
         yield fh.fileno()
 
 
-def wait_for_room(mb):
-    """True once `mb` plus the reserve is available, False if that takes longer than WAIT_S."""
-    end = time.monotonic() + WAIT_S
+def wait_for_room(mb, seconds):
+    """True once `mb` plus the reserve is available, False if that takes longer than `seconds`."""
+    end = time.monotonic() + seconds
     told = False
     while (free := available_mb()) is not None and free < mb + reserve_mb():
         if time.monotonic() >= end:
@@ -250,7 +261,7 @@ def run(label, out_dir, first, last, size, command, lock_path, env=None):
     argument list. Returns True when every page is in the cache."""
     sizes = load_sizes(out_dir)          # learned from kills, kept on disk
     now_sizes = dict(sizes)              # plus smaller ones for lack of room, this run only
-    skip, ended_once, early = [], set(), 0
+    skip, ended_once, early, waited = [], set(), 0, False
 
     def left():
         return todo(first, last, size, converted(out_dir), now_sizes, skip)
@@ -264,7 +275,7 @@ def run(label, out_dir, first, last, size, command, lock_path, env=None):
         return where, max(MIN_PAGES, (pages + 1) // 2)
 
     while left():
-        with converter_lock(lock_path) as fd:
+        with converter_lock(lock_path) as fd, tidied(out_dir):
             # another process may have converted or shrunk some while this one waited for the lock
             for where, pages in load_sizes(out_dir).items():
                 sizes[where] = pages
@@ -274,7 +285,8 @@ def run(label, out_dir, first, last, size, command, lock_path, env=None):
                 break
             part, budget = parts[0], budget_mb()
             need = need_mb(out_dir, part[1] - part[0] + 1)
-            if not wait_for_room(need if budget is None else min(need, budget)):
+            if not wait_for_room(need if budget is None else min(need, budget), 0 if waited else WAIT_S):
+                waited = True                # once is enough: now see whether a smaller part fits
                 cut = smaller(part)
                 if cut is None:
                     print(f"!! {label}: not enough memory for even {MIN_PAGES} pages; "
@@ -282,7 +294,7 @@ def run(label, out_dir, first, last, size, command, lock_path, env=None):
                     return False
                 now_sizes[cut[0]] = cut[1]
                 continue
-            mark_part(out_dir, None)
+            waited = False
             before, started = len(converted(out_dir)), time.time()
             rc = subprocess.run(command(now_sizes, skip, fd), env=env, pass_fds=(fd,)).returncode
             progress = len(converted(out_dir)) > before
@@ -319,7 +331,4 @@ def run(label, out_dir, first, last, size, command, lock_path, env=None):
                 now_sizes[cut[0]] = sizes[cut[0]] = cut[1]
                 print(f"  {name(*part)}  killed; trying again {cut[1]} pages at a time", flush=True)
             _save_kill(out_dir, sizes, part, int(sig))
-    with converter_lock(lock_path):
-        mark_part(out_dir, None)
-        drop_halves(out_dir)                 # of a part left out: readers must not see it
     return not skip
