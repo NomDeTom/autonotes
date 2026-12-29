@@ -7,7 +7,7 @@ recognition (TableFormer) over it; the text itself still comes from the PDF's te
 recovers table columns that pdfplumber merges, and headings that plain text loses. It is also
 slow on CPU (~7-8 s/page) and memory-hungry, so this script:
 
-  * converts in page chunks (default 20), in child processes that end before they outgrow the
+  * converts in page chunks (default 10), in child processes that end before they outgrow the
     machine's memory (isolate.py),
   * writes each chunk atomically and skips chunks already on disk, so an interrupted batch
     resumes where it stopped,
@@ -312,7 +312,7 @@ def main():
     ap.add_argument("pdfs", nargs="*", type=Path)
     ap.add_argument("--list", type=Path, help="file with one PDF path per line")
     ap.add_argument("--pages", help="restrict to a page range, e.g. 40-60")
-    ap.add_argument("--chunk", type=int, default=20, help="pages per conversion (memory bound)")
+    ap.add_argument("--chunk", type=int, default=10, help="pages per conversion (memory bound)")
     ap.add_argument("--table-mode", choices=("accurate", "fast"), default="accurate")
     ap.add_argument("--timeout", type=float, default=None, help="per-chunk timeout, seconds")
     ap.add_argument("--ocr", action="store_true",

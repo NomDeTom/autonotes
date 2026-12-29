@@ -59,7 +59,7 @@ Every stage is also a command, safe to re-run (`autonotes <command> --help` for 
 | `autonotes file apply plan.tsv [--skip-undecided]` | execute a reviewed plan; refuses if anything changed since; journals every move |
 | `autonotes file undo journal.json` / `check` | reverse a filing / audit the vault's names and links |
 | `autonotes file rename` | apply pending `fix: name = …` / `superseded_by = …` renames now |
-| `autonotes extract PDF… [--ocr] [--pages A-B]` | Docling conversion in 20-page chunks, resumable, cached by content hash in `<cache>/docling/<sha>` (`--ocr`: separate cache) |
+| `autonotes extract PDF… [--ocr] [--pages A-B]` | Docling conversion in 10-page chunks, resumable, cached by content hash in `<cache>/docling/<sha>` (`--ocr`: separate cache) |
 | `autonotes sidecars [--pdf PDF]…` | write `.text.txt` + `.data.json` |
 | `autonotes link` | link app notes, manuals, errata and papers to the parts they concern ([Linking](Linking.md)) |
 | `autonotes cards [--doc NAME]…` | write the Obsidian cards |

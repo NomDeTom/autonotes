@@ -270,10 +270,10 @@ def cli(tmp_path):
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/clear_refs"), reason="needs Linux /proc")
 def test_cli_leaves_the_rest_to_a_fresh_process(cli):
-    r, out = cli(FAKE_PAGE_MB=5, FAKE_KEEP_MB=150, AUTONOTES_MEMORY_MB=400)
+    r, out = cli(FAKE_PAGE_MB=10, FAKE_KEEP_MB=150, AUTONOTES_MEMORY_MB=400)
     assert r.returncode == 0, r.stdout + r.stderr
     assert len(isolate.converted(out)) == 60 and "to a fresh process" in r.stdout
-    part = json.loads((out / "manifest.json").read_text())["chunks"]["p0001-0020"]
+    part = json.loads((out / "manifest.json").read_text())["chunks"]["p0001-0010"]
     assert part["base_mb"] < part["after_mb"] < part["part_peak_mb"]
     assert not (out / "converting").exists()
 
