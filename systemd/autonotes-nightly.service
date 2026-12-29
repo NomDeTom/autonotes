@@ -8,4 +8,10 @@ EnvironmentFile=%h/.config/autonotes/ingest.env
 ExecStart=@AUTONOTES@ ingest --nightly
 Nice=15
 IOSchedulingClass=idle
+# The converter keeps itself to half of the RAM (AUTONOTES_MEMORY_MB). If it overruns, the
+# kernel kills the biggest process of this unit, which is the converter; the pass itself goes on
+# and retries with fewer pages. Change these with `systemctl --user edit`.
+MemoryMax=56%
+MemorySwapMax=512M
+OOMPolicy=continue
 TimeoutStartSec=12h

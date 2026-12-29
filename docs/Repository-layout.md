@@ -11,6 +11,7 @@ src/autonotes/
   ingest.py              autonotes ingest: the whole pipeline for the inbox (systemd runs this)
   file_pdfs.py           autonotes file: plan / apply / undo / check
   docling_extract.py     autonotes extract: Docling conversion, chunked, resumable, content-addressed cache
+  isolate.py             the converter's child processes: one at a time, within a memory budget
   sidecars.py            autonotes sidecars: .text.txt + .data.json
   cards.py               autonotes cards: Obsidian cards
   build_db.py            autonotes db: autonotes.sqlite

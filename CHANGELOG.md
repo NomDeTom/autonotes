@@ -22,4 +22,7 @@ First release as a package, `autonotes` (formerly the `datasheet-parser` scripts
 - Key values carry the conditions and footnote of the table row they came from; `fix` sets `_min`, `_typ`,
   `_max` and `_note` separately.
 - Properties a person adds to a card are in the database, as `card_properties`.
+- Docling conversion keeps to the machine's memory: one converter at a time, started only when there
+  is room, replaced when it has grown too big, and retried on fewer pages when it was killed. The
+  systemd services have a memory cap as a backstop.
 - Test suite on synthetic PDFs; CI on Python 3.11–3.13.

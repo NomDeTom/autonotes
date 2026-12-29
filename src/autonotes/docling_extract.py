@@ -7,7 +7,8 @@ recognition (TableFormer) over it; the text itself still comes from the PDF's te
 recovers table columns that pdfplumber merges, and headings that plain text loses. It is also
 slow on CPU (~7-8 s/page) and memory-hungry, so this script:
 
-  * converts in page chunks (default 20) to bound memory,
+  * converts in page chunks (default 20), in child processes that end before they outgrow the
+    machine's memory (isolate.py),
   * writes each chunk atomically and skips chunks already on disk, so an interrupted batch
     resumes where it stopped,
   * keys the cache to the PDF's SHA-256, so a changed PDF is never mixed with a stale cache,
@@ -23,7 +24,8 @@ Usage:
 
 Output, per PDF, in output/docling/<sha256[:16]>/ — keyed by content, not name, so renaming or
 moving a PDF never invalidates (or duplicates) hours of conversion:
-    manifest.json          sha256, page count, versions, options, per-chunk timing and peak RSS
+    manifest.json          sha256, page count, versions, options, per-chunk timing and memory
+    limits.json            chunks that had to be made smaller because a converter was killed
     pNNNN-MMMM.json        the DoclingDocument for that chunk (tables with page + bbox provenance)
     pNNNN-MMMM.pages.json  {page_no: markdown} for that chunk
 
@@ -38,7 +40,6 @@ environment for CPU-only machines (see README):
     TMPDIR=<disk path>      if /tmp is RAM-backed
 """
 import argparse
-import gc
 import hashlib
 import json
 import os
@@ -48,10 +49,11 @@ import sys
 import time
 from pathlib import Path
 
-from autonotes import config
+from autonotes import config, isolate
 
 OUTPUT = config.cache_dir()
 SCHEMA = 1
+LOCK = OUTPUT / "converter.lock"
 
 
 def _with_package_path(env):
@@ -192,17 +194,6 @@ def reexport(pdf: Path) -> int:
     return n
 
 
-def chunks(first: int, last: int, size: int):
-    a = first
-    while a <= last:
-        yield a, min(a + size - 1, last)
-        a += size
-
-
-def chunk_name(a: int, b: int) -> str:
-    return f"p{a:04d}-{b:04d}"
-
-
 def load_manifest(out_dir: Path, pdf: Path, digest: str, n_pages: int, options: dict):
     path = out_dir / "manifest.json"
     if path.exists():
@@ -217,28 +208,37 @@ def load_manifest(out_dir: Path, pdf: Path, digest: str, n_pages: int, options: 
             "options": options, "versions": versions(), "chunks": {}}
 
 
+def page_range(pdf: Path, pages: str | None) -> tuple:
+    n = page_count(pdf)
+    if not pages:
+        return 1, n
+    a, _, b = pages.partition("-")
+    return max(1, int(a)), min(n, int(b or a))
+
+
 def extract(pdf: Path, converter, args, max_chunks: int | None = None) -> dict:
     digest = sha256(pdf)
     n = page_count(pdf)
-    first, last = 1, n
-    if args.pages:
-        a, _, b = args.pages.partition("-")
-        first, last = max(1, int(a)), min(n, int(b or a))
+    first, last = page_range(pdf, args.pages)
     out_dir = cache_dir(digest, args.ocr, args.cache_tag)
     out_dir.mkdir(parents=True, exist_ok=True)
     options = {"ocr": "rapidocr-full-page" if args.ocr else False,
                **({"variant": args.variant} if args.variant else {}),
                "table_mode": args.table_mode, "images": "placeholder"}
     manifest = load_manifest(out_dir, pdf, digest, n, options)
+    isolate.drop_halves(out_dir)
 
-    todo = [(a, b) for a, b in chunks(first, last, args.chunk)
-            if not (out_dir / f"{chunk_name(a, b)}.pages.json").exists()]
+    todo = isolate.todo(first, last, args.chunk, isolate.converted(out_dir),
+                        isolate.load_sizes(out_dir) if args.sizes is None else args.sizes, args.skip)
     if max_chunks:
         todo = todo[:max_chunks]
-    done = 0
+    growth = 0
     print(f"{pdf.name}: {n} pages, {len(todo)} chunk(s) to do", flush=True)
-    for a, b in todo:
-        name = chunk_name(a, b)
+    for i, (a, b) in enumerate(todo):
+        name = isolate.name(a, b)
+        isolate.reset_peak()
+        base, _ = isolate.used_mb()
+        isolate.mark_part(out_dir, (a, b))
         t0 = time.monotonic()
         status = "ok"
         try:
@@ -255,37 +255,30 @@ def extract(pdf: Path, converter, args, max_chunks: int | None = None) -> dict:
         except Exception as exc:  # one bad chunk must not stop a batch; it is recorded and retried next run
             status = f"error: {type(exc).__name__}: {exc}"[:300]
         dt = time.monotonic() - t0
+        _, peak = isolate.used_mb()
+        res = doc = pages = None  # or the next part starts with this one still in memory
+        isolate.give_back()
+        now, _ = isolate.used_mb()
         manifest["chunks"][name] = {"status": status, "seconds": round(dt, 1),
                                     "s_per_page": round(dt / (b - a + 1), 2),
-                                    "peak_rss_mb": peak_rss_mb()}
+                                    "at": round(time.time(), 1), "peak_rss_mb": peak_rss_mb(),
+                                    "base_mb": base, "part_peak_mb": peak, "after_mb": now}
         write_atomic(out_dir / "manifest.json", json.dumps(manifest, indent=1))
+        isolate.mark_part(out_dir, None)
         print(f"  {name}  {status:10.10}  {dt:6.1f}s  {dt / (b - a + 1):5.2f} s/p  "
               f"rss {peak_rss_mb():.0f} MB", flush=True)
-        done += 1
-        gc.collect()
+        if None not in (base, peak, now):
+            growth = max(growth, peak - base)
+            if i + 1 < len(todo) and not isolate.fits(now, growth, isolate.available_mb(),
+                                                      isolate.budget_mb(), isolate.reserve_mb()):
+                print(f"  holding {now} MB, and a part has added {growth}: leaving the other "
+                      f"{len(todo) - i - 1} to a fresh process", flush=True)
+                break
     return manifest
 
 
-def todo_count(pdf: Path, args) -> int:
-    """Chunks of this PDF not yet in the cache (no models loaded)."""
-    n = page_count(pdf)
-    first, last = 1, n
-    if args.pages:
-        a, _, b = args.pages.partition("-")
-        first, last = max(1, int(a)), min(n, int(b or a))
-    out_dir = cache_dir(sha256(pdf), args.ocr, args.cache_tag)
-    return sum(1 for a, b in chunks(first, last, args.chunk)
-               if not (out_dir / f"{chunk_name(a, b)}.pages.json").exists())
-
-
 def run_isolated(pdfs, args) -> int:
-    """Convert in child processes of at most --chunks-per-process chunks each.
-
-    One long-lived converter grows: measured 2026-09-24, a batch process went from ~2.1 GB to
-    ~3 GB peak RSS over five hours and filled swap on a 6 GB machine. A fresh process every few
-    chunks bounds that. A child that makes no progress (a chunk failing every time) ends the
-    loop for that PDF instead of retrying forever; its error is in the manifest."""
-    import subprocess
+    """Convert in child processes, each ending before it outgrows the memory (isolate.py)."""
     passthrough = ["--chunk", str(args.chunk), "--table-mode", args.table_mode]
     if args.pages:
         passthrough += ["--pages", args.pages]
@@ -303,17 +296,14 @@ def run_isolated(pdfs, args) -> int:
             print(f"!! missing: {pdf}", flush=True)
             failed += 1
             continue
-        while True:
-            before = todo_count(pdf, args)
-            if before == 0:
-                break
-            subprocess.run([sys.executable, "-m", "autonotes.docling_extract", str(pdf),
-                            *passthrough, "--in-process", "--max-chunks", str(args.chunks_per_process)],
-                           env=_with_package_path(dict(os.environ)))
-            if todo_count(pdf, args) >= before:
-                print(f"!! {pdf.name}: no progress in a fresh process — see its manifest", flush=True)
-                failed += 1
-                break
+
+        def command(sizes, skip, lock_fd):
+            return [sys.executable, "-m", "autonotes.docling_extract", str(pdf), *passthrough,
+                    "--in-process", "--max-chunks", str(args.chunks_per_process),
+                    "--sizes", json.dumps(sizes), "--skip", json.dumps(skip), "--lock-fd", str(lock_fd)]
+        first, last = page_range(pdf, args.pages)
+        failed += not isolate.run(pdf.name, cache_dir(sha256(pdf), args.ocr, args.cache_tag), first, last,
+                                  args.chunk, command, LOCK, env=_with_package_path(dict(os.environ)))
     return 1 if failed else 0
 
 
@@ -333,10 +323,13 @@ def main():
     ap.add_argument("--cache-tag", default=None,
                     help="tuning only: cache into output/docling/<sha>-<tag> instead of the real cache")
     ap.add_argument("--chunks-per-process", type=int, default=10,
-                    help="convert in child processes of at most this many chunks (bounds memory "
-                         "growth); 0 = everything in this process")
+                    help="most chunks one child process converts; it ends sooner when memory "
+                         "runs short. 0 = everything in this process, without limits")
     ap.add_argument("--in-process", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--max-chunks", type=int, default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--sizes", type=json.loads, default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--skip", type=json.loads, default=[], help=argparse.SUPPRESS)
+    ap.add_argument("--lock-fd", type=int, default=None, help=argparse.SUPPRESS)
     ap.add_argument("--reexport", action="store_true",
                     help="only rebuild page markdown from cached chunks (fast, no conversion)")
     args = ap.parse_args()
@@ -360,7 +353,16 @@ def main():
     if args.chunks_per_process and not args.in_process:
         sys.exit(run_isolated(pdfs, args))
 
+    if args.lock_fd is not None:
+        return convert_all(pdfs, args)       # the parent holds the lock, and this process shares it
+    with isolate.converter_lock(LOCK):
+        convert_all(pdfs, args)
+
+
+def convert_all(pdfs, args):
+    isolate.be_killed_first()
     converter = make_converter(args.table_mode, args.timeout, args.ocr, args.variant)
+    converter.initialize_pipeline(InputFormat.PDF)   # models first, so a part's growth is its own
     failed = 0
     for pdf in pdfs:
         if not pdf.is_file():
@@ -368,8 +370,9 @@ def main():
             failed += 1
             continue
         m = extract(pdf, converter, args, args.max_chunks)
-        failed += any(c["status"] not in ("success", "partial_success")
-                      for c in m["chunks"].values())
+        have = isolate.converted(cache_dir(m["sha256"], args.ocr, args.cache_tag))
+        failed += any(c["status"] not in ("success", "partial_success") and isolate.pages_of(k)[0] not in have
+                      for k, c in m["chunks"].items())
     sys.exit(1 if failed else 0)
 
 
