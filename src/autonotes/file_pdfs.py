@@ -18,6 +18,8 @@ plan
       * same document name, newer version    -> `file`, plus a `rename` row marking the old
                                                 one `SUPERSEDED - ` (nothing is deleted)
       * same document name, older/same ver.  -> `file` under a `DUPLICATE - ` name, for review
+      * named `SUPERSEDED - <name>` by a person -> `file` under that name, its card pointing at
+                                                the current version; `?` if none is filed
       * otherwise                            -> `file`
     The destination folder comes from, in order: a rule in `<vault>/.filing-rules.json`
     (regex on filename or page-1 text -> folder), the folder of an already-filed PDF of the same
@@ -247,9 +249,9 @@ def cmd_plan(args):
         else:
             sys.exit(f"not found: {p}")
     sources = dedupe([p.resolve() for p in sources])
-    sources = [p for p in sources if not p.name.startswith(MARK_PREFIXES)]
-
     library = is_library(vault)
+    skip = "DUPLICATE - " if library else MARK_PREFIXES     # a library files what a person marked superseded
+    sources = [p for p in sources if not p.name.startswith(skip)]
     if library:
         filed = [p for p in vault_pdfs(vault / "Library")]
     else:
@@ -269,16 +271,18 @@ def cmd_plan(args):
     rows, seen_hash, seen_text, planned_names = [], {}, {}, set()
     for src in sources:
         digest = sha256(src)
+        superseded = src.name.startswith(SUPERSEDED)
+        plain = _unmarked(src.name)
         text = page1_text(src)
         row = {"source": str(src), "sha256": digest, "page1": headline(text)}
         if digest in by_hash:
             # left where it is, renamed so it is visibly a duplicate and never picked up again
-            row.update(action="mark", folder="", name="DUPLICATE - " + src.name,
+            row.update(action="mark", folder="", name="DUPLICATE - " + plain,
                        reason=f"identical to filed {by_hash[digest].name}")
             rows.append(row)
             continue
         if digest in seen_hash:
-            row.update(action="mark", folder="", name="DUPLICATE - " + src.name,
+            row.update(action="mark", folder="", name="DUPLICATE - " + plain,
                        reason=f"identical to {seen_hash[digest]}, also in this batch")
             rows.append(row)
             continue
@@ -295,11 +299,15 @@ def cmd_plan(args):
                     or next((f"{q.name}, also in this batch" for q, d in batch
                              if text_fingerprint(q, d, fp_cache) == mine), None)
         if twin:
-            row.update(action="mark", folder="", name="DUPLICATE - " + src.name,
+            row.update(action="mark", folder="", name="DUPLICATE - " + plain,
                        reason=f"same text as {twin} ({n} pages), different bytes")
             rows.append(row)
             continue
         seen_text.setdefault(n, []).append((src, digest))
+        if superseded:
+            row.update(_plan_superseded(vault, Path(plain).stem, digest, by_family, planned_names))
+            rows.append(row)
+            continue
 
         kind, kind_why = doctypes.detect(src, text)
         row.update(doc_type=kind, detected=kind)
@@ -376,6 +384,32 @@ def cmd_plan(args):
     for r in rows:
         print(f"  {r['action']:6} {Path(r['source']).name[:44]:44} -> "
               f"{(r['folder'] + '/' if r['folder'] else '')}{r['name']}   [{r['reason']}]")
+
+
+def current_version(vault: Path, stem: str, by_family: dict):
+    """The filed document that replaces `stem`: the one of that name, else the newest of its family."""
+    same = filed_folder(vault, clean_name(stem))
+    if same:
+        return same.name
+    kin = [p for p in by_family.get(family_key(stem), []) if not p.name.startswith(MARK_PREFIXES)]
+    if len(kin) > 1 and not all(version_of(p.stem) for p in kin):
+        return None                                       # no telling which of them is current
+    return max(kin, key=lambda p: version_of(p.stem) or ()).stem if kin else None
+
+
+def _plan_superseded(vault: Path, stem: str, digest: str, by_family: dict, planned_names: set) -> dict:
+    """A PDF a person renamed `SUPERSEDED - `: filed under that name, beside the current version."""
+    current = current_version(vault, stem, by_family)
+    if not current:
+        return {"action": "?", "folder": "?", "name": clean_name(stem) + ".pdf",
+                "reason": "marked superseded, but no single current version of it is filed"}
+    name = SUPERSEDED + clean_name(stem)
+    if filed_folder(vault, name) or name.casefold() in planned_names:
+        name += f"_{digest[:6]}"                          # an earlier superseded copy has the name
+    planned_names.add(name.casefold())
+    current_pdf = vault / "Library" / current / (current + ".pdf")
+    return {"action": "file", "folder": card_category(current_pdf), "name": name + ".pdf",
+            "reason": f"superseded by {current}"}
 
 
 def _ensure_docling(vault, src, paper_source) -> str:
@@ -544,6 +578,12 @@ def _starter(r, dst, src) -> str:
         from autonotes.extractor import paper_source
         notes = paper_source.reading_skeleton(paper_source.read(dst))
         return "---\n" + "\n".join(props[1:]) + "\n---\n\n## Notes\n\n" + notes
+    if r["name"].startswith(SUPERSEDED):                    # never read, so cards.py won't complete it
+        by = re.match(r"superseded by (.+)", r["reason"])
+        if by:
+            props.append(f"superseded_by: {json.dumps(f'[[{by.group(1)}]]')}")
+            return "---\n" + "\n".join(props) + f"\n---\n\nSuperseded by [[{by.group(1)}]]. " \
+                f"PDF: [[{dst.name}]]\n\n## Notes\n"
     kind = r.get("doc_type")
     if kind and kind != r.get("detected") and kind in doctypes.PROFILES:
         props.append(f"doc_type_override: {json.dumps(kind)}")      # the reviewer changed it

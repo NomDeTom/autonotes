@@ -13,7 +13,10 @@ One pass, for PDFs that have stopped growing (a sync tool may still be writing t
                identical to a filed PDF, in bytes or in the text of every page
                                          -> renamed `DUPLICATE - <name>`, left in the inbox
                needs a person's decision -> renamed `REVIEW - <name>`, left in the inbox
-                                            (remove the prefix to have it retried)
+                                            (remove the prefix to have it retried, or change it to
+                                            `SUPERSEDED - ` to have it filed as an old version)
+               renamed `SUPERSEDED - ` by a person -> filed under that name, its card pointing at
+                                            the current version; its values are not extracted
   2. extract Docling (docling_extract.py) for documents up to --max-pages; longer ones are queued
              for the nightly run and get pypdf text now. Then the pdfplumber parse.
   3. build   sidecars.py, cards.py for the new documents; build_db.py; verify_library.py
@@ -51,18 +54,19 @@ from autonotes import config, enrichment, keyvalues, readers, vaultpath
 PY = sys.executable
 SETTINGS = config.VAULT_DEFAULTS                # replaced by the vault's settings in main()
 STATE = vaultpath.INGEST_STATE
-MARKED = ("DUPLICATE - ", "SUPERSEDED - ", "REVIEW - ")
+SUPERSEDED = "SUPERSEDED - "
+MARKED = ("DUPLICATE - ", SUPERSEDED, "REVIEW - ")
 PARTIAL = re.compile(r"^(\.syncthing\.|~syncthing~|\.~|~\$)|\.(tmp|part|crdownload)$", re.I)
 
 
-def _inbox(inbox: Path, suffixes):
+def _inbox(inbox: Path, suffixes, marked=MARKED):
     return sorted(p for p in inbox.iterdir()
                   if p.is_file() and p.suffix.lower() in suffixes
-                  and not p.name.startswith(MARKED) and not PARTIAL.search(p.name))
+                  and not p.name.startswith(marked) and not PARTIAL.search(p.name))
 
 
 def inbox_pdfs(inbox: Path):
-    return _inbox(inbox, (".pdf",))
+    return _inbox(inbox, (".pdf",), ("DUPLICATE - ", "REVIEW - "))   # SUPERSEDED - is filed as such
 
 
 def inbox_tables(inbox: Path):
@@ -421,6 +425,9 @@ def one_pass(root: Path, inbox: Path, args, log):
                 continue                              # refused plan: nothing moved, nothing to report or extract
             from autonotes.file_pdfs import target_of
             dst = target_of(root, r)
+            if dst.name.startswith(SUPERSEDED):
+                lines.append(f"**{src.name}** → [[{dst.stem}]], kept as an old version ({r['reason']})")
+                continue                              # like every superseded document, not extracted
             filed.append(dst)
             if r.get("doc_type") == "paper":
                 lines.append(f"**{src.name}** → paper [[{dst.stem}]]: a reading note with its "
@@ -433,11 +440,12 @@ def one_pass(root: Path, inbox: Path, args, log):
         elif r["action"] == "rename":
             lines.append(f"{src.name} marked superseded ({r['reason']})")
         elif r["action"] == "?" or r["folder"] == "?":
-            review = src.with_name("REVIEW - " + src.name)
+            review = src.with_name("REVIEW - " + src.name.removeprefix(SUPERSEDED))
             if not args.dry_run and src.exists() and not review.exists():
                 src.rename(review)
             lines.append(f"**{src.name}**: needs a decision — {r['reason']}. Left as `{review.name}`; "
-                         f"remove the prefix to retry, or file it by hand with `file_pdfs.py`.")
+                         f"remove the prefix to retry, change it to `{SUPERSEDED}` to file it as an "
+                         f"old version, or file it by hand with `file_pdfs.py`.")
     filed = [d for d in filed if d.exists() or args.dry_run]
     notes = extract(filed, root, log, args.max_pages, STATE / "nightly-docling.txt", args.dry_run)
     for d, n in zip(filed, notes):

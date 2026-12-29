@@ -19,6 +19,7 @@ One pass:
 2. **file** — `autonotes file plan` → `apply`, journalled:
    - byte-identical to a filed PDF → renamed `DUPLICATE - <name>`, left in the inbox;
    - same document, not newer, different bytes → renamed `REVIEW - <name>` for a person (remove the prefix to retry);
+   - renamed by you from `REVIEW - <name>` to `SUPERSEDED - <name>` → `Library/SUPERSEDED - <name>/`, its card pointing at the current version, which has to be filed already. Old versions are kept but not read, so their values stay out of the database;
    - a paper → `Papers/attachments/<slug>.pdf`, with a reading note ([Document types](Document-types.md));
    - otherwise → `Library/<clean name>/`, with a starter card;
 3. **extract** — Docling for documents up to `[ingest] max_pages` (default 250; longer ones get pypdf text now and Docling in the nightly run), OCR for documents without a text layer, pdfplumber / pdftotext only if Docling is unavailable or disabled (`autonotes doctor` shows which);
