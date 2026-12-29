@@ -141,7 +141,10 @@ def _extract_one(pdf, log, max_pages, queue, dry, twin_notes):
     elif n <= max_pages:
         rc = run([PY, "-m", "autonotes.docling_extract", pdf], log, env=docling_env())
         docling_ok = rc == 0
-        parts.append(f"Docling {'ok' if docling_ok else 'FAILED — see run log'}")
+        parts.append(f"Docling {'ok' if docling_ok else 'FAILED — see run log; again tonight'}")
+        if not docling_ok:                   # what it did convert is cached: the night does the rest
+            with open(queue, "a", encoding="utf-8") as fh:
+                fh.write(f"{pdf}\n")
     else:
         with open(queue, "a", encoding="utf-8") as fh:
             fh.write(f"{pdf}\n")
