@@ -25,4 +25,6 @@ First release as a package, `autonotes` (formerly the `datasheet-parser` scripts
 - Docling conversion keeps to the machine's memory: one converter at a time, started only when there
   is room, replaced when it has grown too big, and retried on fewer pages when it was killed. The
   systemd services have a memory cap as a backstop.
+- A PDF held for review can be filed as an old version: change its `REVIEW - ` prefix to
+  `SUPERSEDED - ` and the next pass files it, linked to the current one.
 - Test suite on synthetic PDFs; CI on Python 3.11–3.13.

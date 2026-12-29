@@ -91,3 +91,56 @@ def test_card_fix_overrides_extraction(env, vault):
     data = json.loads((vault / "Library" / "TSTB1234" / "TSTB1234.data.json").read_text(encoding="utf-8"))
     assert data["document"]["manufacturer"] == "Test Semiconductor"
     assert data["document"]["manufacturer_by"] == "card"
+
+
+def _old(inbox, name, note="An earlier printing with an extra sentence."):
+    pdfgen.write_pdf(inbox / name, pdfgen.buck_datasheet(extra=note), "TSTB1234")
+
+
+def test_review_renamed_superseded_is_filed_as_an_old_version(env, vault):
+    inbox, lib = vault / "Import files", vault / "Library"
+    pdfgen.write_pdf(inbox / "TSTB1234.pdf", pdfgen.buck_datasheet(), "TSTB1234")
+    _ingest(env, vault)
+    current = (lib / "TSTB1234" / "TSTB1234.pdf").read_bytes()
+    _old(inbox, "TSTB1234.pdf")
+    _ingest(env, vault)
+    held = inbox / "REVIEW - TSTB1234.pdf"
+    assert held.exists()
+
+    held.rename(inbox / "SUPERSEDED - TSTB1234.pdf")
+    _ingest(env, vault)
+    assert not list(inbox.glob("*.pdf"))
+    old = lib / "SUPERSEDED - TSTB1234"
+    assert sorted(p.name for p in old.iterdir()) == ["SUPERSEDED - TSTB1234.md", "SUPERSEDED - TSTB1234.pdf"]
+    assert 'superseded_by: "[[TSTB1234]]"' in (old / "SUPERSEDED - TSTB1234.md").read_text(encoding="utf-8")
+    assert (lib / "TSTB1234" / "TSTB1234.pdf").read_bytes() == current
+    db = sqlite3.connect(vault / "autonotes.sqlite")
+    assert not db.execute("SELECT doc FROM pages WHERE doc LIKE 'SUPERSEDED%'").fetchall()
+    run_cli(env, "verify", "--vault", vault)
+
+    _old(inbox, "SUPERSEDED - TSTB1234.pdf", "A third printing.")      # the name is taken by now
+    _ingest(env, vault)
+    assert len(list(lib.glob("SUPERSEDED - TSTB1234_*"))) == 1 and not list(inbox.glob("*.pdf"))
+
+
+def test_superseded_by_the_newest_of_the_family(env, vault):
+    inbox, lib = vault / "Import files", vault / "Library"
+    pdfgen.write_pdf(inbox / "TSTB1234_DS_V2.1.pdf", pdfgen.buck_datasheet(), "TSTB1234")
+    _ingest(env, vault)
+    _old(inbox, "SUPERSEDED - TSTB1234_DS_V1.0.pdf")
+    _ingest(env, vault)
+    card = lib / "SUPERSEDED - TSTB1234_DS_V1.0" / "SUPERSEDED - TSTB1234_DS_V1.0.md"
+    assert "[[TSTB1234_DS_V2.1]]" in card.read_text(encoding="utf-8")
+
+
+def test_superseded_without_a_current_version_or_identical_to_it(env, vault):
+    inbox, lib = vault / "Import files", vault / "Library"
+    _old(inbox, "SUPERSEDED - TSTB1234.pdf")
+    _ingest(env, vault)
+    assert [p.name for p in inbox.glob("*.pdf")] == ["REVIEW - TSTB1234.pdf"] and not list(lib.iterdir())
+
+    pdfgen.write_pdf(inbox / "TSTB1234.pdf", pdfgen.buck_datasheet(), "TSTB1234")
+    _ingest(env, vault)
+    (inbox / "SUPERSEDED - TSTB1234.pdf").write_bytes((lib / "TSTB1234" / "TSTB1234.pdf").read_bytes())
+    _ingest(env, vault)
+    assert (inbox / "DUPLICATE - TSTB1234.pdf").exists()
